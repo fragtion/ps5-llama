@@ -1,0 +1,8 @@
+#!/bin/sh
+# Turn llama.cpp on or off on this PS5.
+case "$1" in
+  on)           systemctl start llama-server.service ;;
+  off)           systemctl stop llama-server.service ;;
+  status|"")     printf '%-13s %s\n' llama-server "$(systemctl is-active llama-server.service)" ;;
+  *) echo "usage: llm-mode on|off|status"; exit 2 ;;
+esac

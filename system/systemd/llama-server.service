@@ -1,0 +1,18 @@
+[Unit]
+Description=llama-server (Inkling-2-Mini, 262K context, vision)
+# models on another drive: name its mount point here instead
+RequiresMountsFor=/root/models
+
+[Service]
+# amdgpu may still be loading at boot; without a GPU llama.cpp would run on the CPU instead of failing
+ExecStartPre=/root/bin/wait-gpu
+TimeoutStartSec=300
+ExecStart=/root/bin/run-llama.sh
+WorkingDirectory=/root/llm/master
+Restart=on-failure
+RestartSec=15
+StandardOutput=append:/root/logs/llama-server.log
+StandardError=append:/root/logs/llama-server.log
+
+[Install]
+WantedBy=multi-user.target

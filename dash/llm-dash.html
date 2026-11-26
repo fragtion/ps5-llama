@@ -1,0 +1,509 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PS5 LLM</title>
+<style>
+:root {
+  --bg: #f6f7f9; --card: #ffffff; --text: #1b1f24; --muted: #667085; --line: #e3e6ea;
+  --accent: #2563eb; --a: #2563eb; --b: #e8590c; --ok: #15803d; --warn: #b45309; --bad: #b91c1c;
+  --pill: #eef1f4; --bar: #e9edf1;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f1216; --card: #171b21; --text: #e6e9ed; --muted: #8b95a3; --line: #262c34;
+    --accent: #60a5fa; --a: #60a5fa; --b: #fb923c; --ok: #4ade80; --warn: #fbbf24; --bad: #f87171;
+    --pill: #222831; --bar: #232a33;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f1216; --card: #171b21; --text: #e6e9ed; --muted: #8b95a3; --line: #262c34;
+  --accent: #60a5fa; --a: #60a5fa; --b: #fb923c; --ok: #4ade80; --warn: #fbbf24; --bad: #f87171;
+  --pill: #222831; --bar: #232a33;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+main { max-width: 1200px; margin: 0 auto; padding: 16px; }
+header { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: baseline; margin-bottom: 14px; }
+h1 { font-size: 20px; margin: 0; }
+h2 { font-size: 15px; margin: 0 0 10px; }
+h3 { font-size: 12px; margin: 14px 0 6px; color: var(--muted); font-weight: 600;
+  text-transform: uppercase; letter-spacing: .04em; }
+.muted { color: var(--muted); }
+.spacer { flex: 1; }
+.grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px; min-width: 0; }
+.node-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+.big { font-size: 34px; font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.1; }
+.row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.pill { background: var(--pill); border-radius: 999px; padding: 2px 9px; font-size: 12px; white-space: nowrap; }
+.pill.ok { color: var(--ok); } .pill.bad { color: var(--bad); } .pill.warn { color: var(--warn); }
+button, select, input { font: inherit; color: var(--text); background: var(--pill);
+  border: 1px solid var(--line); border-radius: 7px; padding: 4px 10px; }
+button { cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+button:disabled { opacity: .5; cursor: default; }
+input[type=number] { width: 64px; }
+.bar { height: 8px; background: var(--bar); border-radius: 4px; overflow: hidden; }
+.bar > div { height: 100%; background: var(--accent); }
+.bar.hot > div { background: var(--warn); }
+.kv { display: grid; grid-template-columns: 90px 1fr auto; gap: 4px 10px; align-items: center; font-size: 13px; }
+.kv .v { font-variant-numeric: tabular-nums; color: var(--muted); text-align: right; white-space: nowrap; }
+.charts { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); margin-top: 14px; }
+.chart-head { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.readout { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; }
+canvas { width: 100%; height: 170px; display: block; margin-top: 6px; }
+.warnbox { border-left: 3px solid var(--warn); padding: 6px 10px; background: var(--pill); border-radius: 6px; font-size: 13px; }
+.banner { background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--warn); border-radius: 8px;
+  padding: 10px 14px; margin-bottom: 14px; }
+.banner.bad { border-left-color: var(--bad); }
+.banner > div + div { margin-top: 6px; }
+.starting { color: var(--warn); }
+#toast { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); max-width: calc(100% - 32px);
+  background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px;
+  white-space: pre-wrap; display: none; box-shadow: 0 6px 24px rgba(0,0,0,.18); }
+.models { font-size: 12px; color: var(--muted); }
+.offline { opacity: .55; }
+.tabs { display: flex; gap: 4px; background: var(--pill); border-radius: 9px; padding: 3px; }
+.tabs button { border: 0; background: transparent; }
+.tabs button.on { background: var(--card); color: var(--text); box-shadow: 0 1px 3px rgba(0,0,0,.15); }
+[hidden] { display: none !important; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; margin-top: 12px; }
+.tile { background: var(--pill); border-radius: 8px; padding: 8px 10px; }
+.tile .big { font-size: 24px; }
+.tile .muted { font-size: 12px; }
+.state { font-weight: 600; }
+.state.reading { color: var(--accent); } .state.generating { color: var(--ok); } .state.idle { color: var(--muted); }
+.layers { display: flex; gap: 2px; margin: 10px 0 8px; }
+.layers > div { flex: 1; height: 26px; border-radius: 3px; min-width: 0; }
+.layers > div.mtp { background-image: repeating-linear-gradient(45deg, transparent 0 3px, rgba(255,255,255,.45) 3px 5px); }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; }
+.legend span.sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+.table-wrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }
+th, td { padding: 5px 8px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--line); }
+th { color: var(--muted); font-weight: 600; font-size: 12px; }
+th:first-child, td:first-child { text-align: left; }
+.node-body { display: grid; grid-template-columns: 1fr 1fr; gap: 0 32px; }
+@media (max-width: 760px) { .node-body { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>PS5 LLM</h1>
+    <span class="tabs" id="tabs"><button data-t="overview" class="on">Overview</button><button data-t="llama">Inference</button></span>
+    <span class="muted" id="sub">loading…</span>
+    <span class="spacer"></span>
+    <span class="row" id="range">
+      <button data-r="900">15 min</button><button data-r="3600" class="on">1 h</button><button data-r="21600">6 h</button>
+    </span>
+    <button id="keybtn">Set key</button>
+  </header>
+  <div id="banner" class="banner" hidden></div>
+
+  <div id="tab-llama" hidden>
+    <div class="grid" id="llama-nodes"></div>
+    <div class="card" style="margin-top:14px" id="layer-card"></div>
+    <div class="charts" id="llama-charts"></div>
+    <div class="card" style="margin-top:14px">
+      <h2>Recent requests</h2>
+      <div class="table-wrap"><table id="requests">
+        <thead><tr><th>Finished</th><th>Prompt</th><th>Reused</th><th>New</th><th>Output</th>
+          <th>Prefill t/s</th><th>Decode t/s</th><th>Drafts accepted</th><th>Took</th><th>Context</th></tr></thead>
+        <tbody id="req-rows"></tbody>
+      </table></div>
+    </div>
+    <p class="muted" style="font-size:12px;margin-top:14px">From llama-server's log and its <code>/slots</code>: the
+      dashboard keeps the last 200 requests while <code>llm-dash</code> runs, and reads back the current server run's when it
+      starts. "Reused" is prompt that was already in the cache; "New" had to be read. The layer map is worked out from the
+      model file and the run script the way llama.cpp's loader assigns layers (<code>-ngl</code>, the input embedding in
+      RAM); it shows weights only, not the KV cache.</p>
+  </div>
+
+  <div id="tab-overview">
+  <div class="grid" id="nodes"></div>
+
+  <div class="charts" id="charts"></div>
+  <p class="muted" style="font-size:12px;margin-top:14px">The dashboard keeps 6 h of samples (every 5 s) in memory; a
+    restart of <code>llm-dash</code> clears them. The temperature is the chip's CPU-side sensor. On kernel 7.1 Linux sees no GPU
+    temperature and no fan speed, and the fan target is the temperature the console's controller holds the chip at. On 7.3 and
+    later it's where the kernel's fan curve reaches full speed, and the fan's duty shows next to it.
+    Buttons need the dashboard's key (<code>LLM_DASH_KEY</code> in <code>/etc/default/llm-dash</code>).</p>
+  </div>
+</main>
+<div id="toast"></div>
+<script>
+"use strict";
+const COLORS = () => { const s = getComputedStyle(document.documentElement);
+  return { a: s.getPropertyValue("--a").trim(), b: s.getPropertyValue("--b").trim(),
+           line: s.getPropertyValue("--line").trim(), muted: s.getPropertyValue("--muted").trim() }; };
+// one console: `order` holds its name, so the charts and cards keep one code path
+const state = { nodes: {}, order: [], hist: {}, last: {}, range: 3600 };
+const CHARTS = [
+  { id: "temp", title: "Chip temperature", unit: "°C", series: [["temp", ""]], min: 40, max: 100, fixed: false },
+  { id: "cpu", title: "CPU", unit: "%", series: [["cpu", ""]], min: 0, max: 100, fixed: true },
+  { id: "mem", title: "Memory used", unit: "%", series: [["mem", ""]], min: 0, max: 100, fixed: true },
+  { id: "link", title: "Network", unit: "MB/s", series: [["link_rx", "in"], ["link_tx", "out"]], min: 0, max: 1 },
+  { id: "disk", title: "Disk", unit: "MB/s", series: [["disk_r", "read"], ["disk_w", "write"]], min: 0, max: 1 },
+  { id: "busy", title: "Busy llama.cpp slots", unit: "", series: [["busy", ""]], min: 0, max: 2, step: true },
+];
+
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const gb = b => (b / 1e9).toFixed(1) + " GB";
+const KEY_PROMPT = "Dashboard key (LLM_DASH_KEY in /etc/default/llm-dash):";
+const getKey = () => { try { return localStorage.getItem("llmdash-key") || ""; } catch { return ""; } };
+const setKey = k => { try { k ? localStorage.setItem("llmdash-key", k) : localStorage.removeItem("llmdash-key"); } catch {} };
+function toast(msg, ms = 4000) { const t = $("#toast"); t.textContent = msg; t.style.display = "block";
+  clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = "none", ms); }
+function dur(s) { const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+  return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`; }
+const mmss = s => s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, "0")} s`;
+const nodeColor = () => COLORS().a;
+
+async function poll() {
+  try {
+    const prev = state.order[0];
+    const r = await fetch(`/api/self?since=${prev ? state.last[prev] ?? 0 : 0}`, { cache: "no-store" });
+    const d = await r.json();
+    const n = d.info.node;
+    state.order = [n];
+    state.nodes[n] = d;
+    const h = state.hist[n] || (state.hist[n] = []);
+    const idx = Object.fromEntries(d.keys.map((k, i) => [k, i]));
+    // the console's clock went back (it booted with its clock ahead): fetch its history again
+    if (d.rows.length && d.rows[d.rows.length - 1][idx.t] < (state.last[n] ?? 0)) {
+      h.length = 0; state.last[n] = 0;
+    } else {
+      for (const row of d.rows) {
+        if (row[idx.t] <= (state.last[n] ?? 0)) continue;
+        const o = {}; for (const k of d.keys) o[k] = row[idx[k]];
+        h.push(o); state.last[n] = o.t;
+      }
+    }
+    const cut = Date.now() / 1000 - 6 * 3600; while (h.length && h[0].t < cut) h.shift();
+    render();
+  } catch (e) { $("#sub").textContent = "can't reach this console: " + e.message; }
+}
+
+async function act(node, action, value, confirmText) {
+  if (confirmText && !confirm(confirmText)) return;
+  let key = getKey();
+  if (!key) { key = (prompt(KEY_PROMPT) || "").trim(); if (!key) return; setKey(key); }
+  toast(`${node}: ${action} ${value}…`, 60000);
+  try {
+    const r = await fetch("/api/action", { method: "POST",
+      headers: { "Content-Type": "application/json", "Authorization": "Bearer " + key },
+      body: JSON.stringify({ action, value }) });
+    const j = await r.json();
+    if (r.status === 403) { setKey(""); updateKeyBtn(); }
+    toast(r.ok && j.ok ? `${node}: done${j.output ? "\n" + j.output : ""}` : `${node}: failed (${r.status})\n${j.output || j.error || ""}`, 7000);
+  } catch (e) { toast("request failed: " + e.message); }
+  updateKeyBtn(); setTimeout(poll, 800);
+}
+
+function unitPill(name, s) {
+  const cls = s === "active" ? "ok" : s === "failed" ? "bad" : s === "activating" ? "warn" : "";
+  return `<span class="pill ${cls}" title="${esc(name)}: ${esc(s)}">${esc(name)}</span>`;
+}
+function bar(label, used, total, hotAt = 0.9) {
+  const f = total ? Math.min(used / total, 1) : 0;
+  return `<span>${label}</span><div class="bar ${f >= hotAt ? "hot" : ""}"><div style="width:${(f * 100).toFixed(1)}%"></div></div>
+    <span class="v">${gb(used)} / ${gb(total)}</span>`;
+}
+
+function renderNode(name) {
+  const d = state.nodes[name];
+  if (!d || d.error) return `<div class="card offline"><div class="node-head"><span class="dot" style="background:${nodeColor(name)}"></span>
+    <h2 style="margin:0">${esc(name)}</h2><span class="pill bad">${esc(d ? d.error : "no data")}</span></div>
+    <p class="muted">History from before it went away stays on the charts.</p></div>`;
+  const i = d.info, h = state.hist[name] || [], now = h[h.length - 1] || {};
+  const u = i.units["llama-server"], st = i.startup;
+  const mode = st || u === "activating" ? "starting" : u === "active" || i.slots ? "on" : "off", ready = !!i.slots;
+  const waiting = !!st || !ready && mode !== "off";
+  const fanMode = i.fan.mode, tgt = i.fan.target;
+  const disk = i.disks.map(x => bar(x.path === "/" ? "disk /" : "disk " + x.path, x.used, x.total)).join("");
+  const slots = i.slots ? `${i.slots.filter(s => s.busy).length} of ${i.slots.length} busy · ${i.slots[0].n_ctx.toLocaleString()} ctx` : "no llama-server";
+  const modeBtn = (v, label, warn, on) => `<button class="${on ? "on" : ""}"
+    onclick="act('${name}','mode','${v}',${warn ? `'${warn}'` : "null"})">${label}</button>`;
+  return `<div class="card">
+    <div class="node-head"><span class="dot" style="background:${nodeColor(name)}"></span>
+      <h2 style="margin:0">${esc(name)}</h2><span class="muted">up ${dur(i.uptime)}</span></div>
+    <div class="row" style="margin-top:10px;gap:18px;align-items:flex-end">
+      <div><div class="big">${now.temp != null ? Math.round(now.temp) + "°" : "–"}</div><div class="muted">chip</div></div>
+      <div><div class="big" style="font-size:22px">${tgt ?? "–"}°</div><div class="muted" title="${i.fan.pwm != null ? "full speed at this temperature; the fan's duty now" : "the temperature the fan controller holds the chip at"}">fan target · ${esc(fanMode)}${i.fan.pwm != null ? " · " + Math.round(i.fan.pwm * 100 / 255) + "%" : ""}</div></div>
+      <div><div class="big ${waiting ? "starting" : ""}" style="font-size:22px">${esc(mode)}${ready || mode === "off" ? "" : " …"}</div>
+        <div class="muted">llama.cpp · ${ready && !st ? "ready" : st ? `<span class="starting">starting, ${mmss(st.since)}</span>` : "not ready"}</div></div>
+    </div>
+    <div class="node-body"><div>
+    <h3>Fan</h3>
+    <div class="row">
+      <button class="${fanMode === "auto" && tgt === i.fan.boot_target || fanMode === "auto" && !i.fan.boot_target ? "on" : ""}" onclick="act('${name}','fan','auto')">Auto</button>
+      <button class="${fanMode === "max" ? "on" : ""}" onclick="act('${name}','fan','max')">Max</button>
+      <span class="muted">target</span><input type="number" min="40" max="95" value="${tgt ?? 80}" id="tgt-${name}">
+      <button onclick="act('${name}','fan',document.getElementById('tgt-${name}').value)">Set</button>
+    </div>
+    <h3>llama.cpp</h3>
+    <div class="row">${modeBtn("on", "On", null, mode !== "off") + modeBtn("off", "Off",
+        "Stop llama.cpp on " + name + "? Requests to it will fail until you turn it on again.", mode === "off")}</div>
+    <div class="muted" style="margin-top:6px;font-size:13px">slots: ${slots}</div>
+    <h3>Services</h3>
+    <div class="row">${Object.entries(i.units).map(([u, s]) => unitPill(u, s)).join("")}</div>
+    </div><div>
+    <h3>Memory and disk</h3>
+    <div class="kv">${bar("RAM", i.mem_total * (now.mem ?? 0) / 100, i.mem_total)}
+      ${bar("swap", (now.swap ?? 0) * 2 ** 20, i.swap_total, 0.5)}
+      ${bar("GPU VRAM", (now.vram ?? 0) * 2 ** 20, i.vram_total, 1.1)}
+      ${bar("GPU GTT", (now.gtt ?? 0) * 2 ** 20, i.gtt_total)}${disk}</div>
+    <h3>Models</h3>
+    <div class="models">${i.models.map(m => `${esc(m.name)} · ${gb(m.size)}`).join("<br>") || "none"}</div>
+  </div></div></div>`;
+}
+
+// llama-server still loading
+function notReady(name) {
+  const d = state.nodes[name];
+  return d && d.info && d.info.startup ? { name, ...d.info.startup } : null;
+}
+function bannerLine(x) {
+  const time = x.since == null ? "not ready yet"
+    : `${mmss(x.since)} so far` + (x.last_s ? `; the last start took ${mmss(x.last_s)}` : "");
+  return `<div><b>${esc(x.name)}: llama.cpp is starting</b> · ${time}. Requests sent to it fail until it's ready.`
+    + (x.error ? `<br><span class="muted">Last error: ${esc(x.error)}</span>` : "") + "</div>";
+}
+
+function render() {
+  const waiting = state.order.map(notReady).filter(Boolean);
+  $("#banner").hidden = !waiting.length;
+  $("#banner").innerHTML = waiting.map(bannerLine).join("");
+  $("#banner").classList.toggle("bad", waiting.some(x => x.error));
+  const any = state.order[0] && state.nodes[state.order[0]].info;
+  $("#sub").textContent = (any ? any.node + " · " : "") + `updated ${new Date().toLocaleTimeString()}`;
+  // don't re-render the card while its target box is being typed in
+  const focused = document.activeElement && document.activeElement.id && document.activeElement.id.startsWith("tgt-");
+  if (!focused) $("#nodes").innerHTML = state.order.map(renderNode).join("");
+  if (any) $("#ct-link").textContent = `Network (${any.net_if})`;
+  drawCharts();
+}
+
+function setupCharts(box, list) {
+  $(box).innerHTML = list.map(c => `<div class="card"><div class="chart-head"><h2 style="margin:0" id="ct-${c.id}">${c.title}</h2>
+    <span class="readout" id="ro-${c.id}"></span></div><canvas id="cv-${c.id}"></canvas></div>`).join("");
+  for (const c of list) {
+    const cv = $("#cv-" + c.id);
+    cv.addEventListener("mousemove", e => { c.hover = e.offsetX / cv.clientWidth; drawChart(c); });
+    cv.addEventListener("mouseleave", () => { c.hover = null; drawChart(c); });
+  }
+}
+function drawCharts() { for (const c of CHARTS.concat(LLAMA_CHARTS)) drawChart(c); }
+
+function drawChart(c) {
+  const cv = $("#cv-" + c.id); if (!cv) return;
+  const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+  if (cv.width !== W * dpr || cv.height !== H * dpr) { cv.width = W * dpr; cv.height = H * dpr; }
+  const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  const col = COLORS(), L = 38, R = 8, T = 8, B = 20, pw = W - L - R, ph = H - T - B;
+  const t1 = Date.now() / 1000;
+  let t0 = t1 - state.range;
+  let lines = [];
+  if (c.lines) {  // per-request charts span the requests they have
+    lines = c.lines();
+    // from the first request of the last 6 h
+    const first = Math.min(...lines.flatMap(l => l.pts.map(p => p[0])).filter(t => t >= t1 - 6 * 3600));
+    t0 = isFinite(first) ? Math.min(first - 60, t1 - 900) : t1 - 3600;
+    for (const l of lines) l.pts = l.pts.filter(p => p[0] >= t0);
+  } else for (const n of state.order) {
+    const h = (state.hist[n] || []).filter(p => p.t >= t0);
+    c.series.forEach(([k, label], si) => lines.push({ n, k, label, dash: si > 0, pts: h.filter(p => p[k] != null).map(p => [p.t, p[k]]) }));
+  }
+  let lo = c.min, hi = c.max;
+  for (const l of lines) for (const [, v] of l.pts) { if (!c.fixed) { hi = Math.max(hi, v); lo = Math.min(lo, v); } }
+  if (c.id === "temp") { lo = Math.min(lo, 40); hi = Math.max(hi, 100); lo = Math.floor(lo / 10) * 10; hi = Math.ceil(hi / 10) * 10; }
+  else if (!c.fixed) hi = niceMax(hi);
+  const X = t => L + (t - t0) / (t1 - t0) * pw, Y = v => T + ph - (v - lo) / (hi - lo || 1) * ph;
+  g.font = "11px system-ui, sans-serif"; g.fillStyle = col.muted; g.strokeStyle = col.line; g.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) {
+    const v = lo + (hi - lo) * i / 4, y = Math.round(Y(v)) + .5;
+    g.beginPath(); g.moveTo(L, y); g.lineTo(W - R, y); g.stroke();
+    g.textAlign = "right"; g.fillText(String(+v.toFixed(2)), L - 5, y + 4);
+  }
+  g.textAlign = "center";
+  const span = t1 - t0, step = [300, 900, 3600, 3 * 3600, 6 * 3600, 86400].find(x => span / x <= 8) || 86400;
+  for (let t = Math.ceil(t0 / step) * step; t < t1; t += step) {
+    const d = new Date(t * 1000); g.fillText(d.toTimeString().slice(0, 5), X(t), H - 5);
+  }
+  if (c.id === "temp") {  // the fan targets, as dotted lines
+    for (const n of state.order) { const i = state.nodes[n].info; if (!i || !i.fan.target) continue;
+      g.setLineDash([2, 4]); g.strokeStyle = nodeColor(n); g.globalAlpha = .6;
+      g.beginPath(); g.moveTo(L, Y(i.fan.target)); g.lineTo(W - R, Y(i.fan.target)); g.stroke(); g.globalAlpha = 1; }
+  }
+  for (const l of lines) {
+    if (c.points) {  // one dot per request
+      g.fillStyle = nodeColor(l.n);
+      for (const [t, v] of l.pts) { g.beginPath(); g.arc(X(t), Y(v), 3, 0, 7); g.fill(); }
+      continue;
+    }
+    g.strokeStyle = nodeColor(l.n); g.lineWidth = 1.6; g.setLineDash(l.dash ? [5, 3] : []);
+    g.beginPath(); let prev = null;
+    for (const [t, v] of l.pts) {
+      const x = X(t), y = Y(v);
+      if (!prev || t - prev > 20) g.moveTo(x, y); else if (c.step) { g.lineTo(x, Y(l.pts.find(p => p[0] === prev)[1])); g.lineTo(x, y); } else g.lineTo(x, y);
+      prev = t;
+    }
+    g.stroke();
+  }
+  g.setLineDash([]);
+  const ro = $("#ro-" + c.id);
+  let at = null;
+  if (c.hover != null) { at = t0 + (c.hover * W - L) / pw * (t1 - t0);
+    g.strokeStyle = col.muted; g.beginPath(); g.moveTo(X(at), T); g.lineTo(X(at), T + ph); g.stroke(); }
+  ro.innerHTML = lines.map(l => {
+    let p = l.pts[l.pts.length - 1];
+    if (at != null) p = l.pts.reduce((b, q) => !b || Math.abs(q[0] - at) < Math.abs(b[0] - at) ? q : b, null);
+    if (!p) return "";
+    const v = fmt(p[1]) + (/^[°%]/.test(c.unit) ? "" : " ") + c.unit;
+    return `<span style="color:${nodeColor(l.n)}">${[l.label, v].filter(Boolean).join(" ")}</span>`;
+  }).filter(Boolean).join(" · ") + (at != null ? ` <span>@ ${new Date(at * 1000).toTimeString().slice(0, 8)}</span>` : "");
+}
+const niceMax = v => { if (v <= 0) return 1; const p = 10 ** Math.floor(Math.log10(v)); return [1, 2, 5, 10].map(m => m * p).find(m => m >= v); };
+const fmt = v => Math.abs(v) >= 10 || Number.isInteger(v) ? Math.round(v).toString() : String(+v.toFixed(2));
+
+
+// ---- Inference tab ----
+const llama = { nodes: {}, order: [], timer: null };
+const reqLines = key => () => llama.order.filter(n => llama.nodes[n] && !llama.nodes[n].error).map(n => ({
+  n, label: "", pts: llama.nodes[n].requests.filter(r => r[key] != null).map(r => [r.end, r[key]]) }));
+const LLAMA_CHARTS = [
+  { id: "dec", title: "Decode speed per request", unit: "t/s", min: 0, max: 5, points: true, lines: reqLines("decode_tps") },
+  { id: "pre", title: "Prefill speed per request", unit: "t/s", min: 0, max: 50, points: true, lines: reqLines("prefill_tps") },
+];
+const n0 = v => v == null ? "–" : Math.round(v).toLocaleString();
+const pct = v => v == null ? "–" : Math.round(v * 100) + "%";
+const tps = r => r == null ? "–" : r >= 100 ? String(Math.round(r)) : r.toFixed(1);
+
+async function pollLlama() {
+  try {
+    const d = await (await fetch("/api/llama", { cache: "no-store" })).json();
+    llama.nodes = { [d.node]: d }; llama.order = [d.node];
+    if (!state.order.length) state.order = llama.order;
+    renderLlama();
+  } catch (e) { $("#sub").textContent = "can't reach this console: " + e.message; }
+}
+
+function slotState(d) {
+  const busy = (d.live || []).filter(s => s.busy);
+  if (!d.server) return { cls: "idle", text: "no llama-server" };
+  if (!busy.length) return { cls: "idle", text: "idle" };
+  const s = busy[0];
+  return s.decoded > 0 ? { cls: "generating", text: "generating", s } : { cls: "reading", text: "reading the prompt", s };
+}
+
+function renderLlamaNode(name) {
+  const d = llama.nodes[name];
+  const head = `<div class="node-head"><span class="dot" style="background:${nodeColor(name)}"></span><h2 style="margin:0">${esc(name)}</h2>`;
+  if (!d || d.error) return `<div class="card offline">${head}<span class="pill bad">${esc(d ? d.error : "no data")}</span></div></div>`;
+  const st = slotState(d), reqs = (d.requests || []).filter(r => !r.cancelled), last = reqs[reqs.length - 1];
+  const mode = d.active || (last ? last.mode : null);
+  const t = (mode && d.totals[mode]) || { requests: 0 }, slots = d.live || [];
+  let live = `<div class="muted" style="margin-top:6px">${last ? `last request ${when(last.end)}` : "no requests yet"}</div>`;
+  if (st.s) {
+    const s = st.s, lp = s.log_progress;
+    if (st.cls === "reading") {
+      // the log reports progress after each batch; before the first one only the cache size is known
+      live = lp ? `<div class="muted" style="margin-top:6px">${n0(lp.tokens)} of ~${n0(lp.tokens / lp.fraction)} prompt tokens read · ${tps(lp.tps)} t/s</div>
+        <div class="bar" style="margin-top:4px"><div style="width:${(lp.fraction * 100).toFixed(1)}%"></div></div>`
+        : `<div class="muted" style="margin-top:6px">reading the prompt · ${n0(s.tokens)} tokens in the cache so far</div>`;
+    } else {
+      live = `<div class="muted" style="margin-top:6px">${n0(s.decoded)} tokens written · ${tps(s.decode_tps)} t/s now</div>`;
+    }
+  }
+  const ctxSlot = st.s || slots[0];
+  const used = st.s ? st.s.tokens || 0 : last ? last.ctx : 0;
+  const nctx = ctxSlot ? ctxSlot.n_ctx : null;
+  const avgDec = t.decode_ms ? t.decode_tokens / t.decode_ms * 1000 : null;
+  const avgPre = t.prefill_ms ? t.prefill_tokens / t.prefill_ms * 1000 : null;
+  return `<div class="card">${head}
+      <span class="state ${st.cls}">● ${st.text}</span><span class="spacer"></span>
+      <span class="muted">${esc(d.model || (d.layout && d.layout.model) || "")}</span></div>
+    ${live}
+    <div class="tiles">
+      <div class="tile"><div class="big">${tps(last && last.decode_tps)}</div><div class="muted">decode t/s, last request</div></div>
+      <div class="tile"><div class="big">${tps(last && last.prefill_tps)}</div><div class="muted">prefill t/s, last request</div></div>
+      <div class="tile"><div class="big">${pct(last && last.draft_rate)}</div><div class="muted">drafts accepted, last</div></div>
+      <div class="tile"><div class="big">${nctx ? pct(used / nctx) : "–"}</div><div class="muted">context: ${n0(used)} / ${n0(nctx)}</div></div>
+    </div>
+    <div class="muted" style="margin-top:10px;font-size:13px">${t.requests} requests · average decode ${tps(avgDec)} t/s,
+      prefill ${tps(avgPre)} t/s · ${n0(t.prefill_tokens)} tokens read, ${n0(t.reused)} reused from cache, ${n0(t.decode_tokens)} written ·
+      drafts accepted ${t.draft_generated ? pct(t.draft_accepted / t.draft_generated) : "–"}${slots.length > 1 ? ` · ${slots.length} slots` : ""}</div>
+  </div>`;
+}
+
+function renderLayers() {
+  const show = llama.order.map(n => llama.nodes[n]).filter(d => d && !d.error && d.layout && !d.layout.error).map(d => d.layout);
+  if (!show.length) { $("#layer-card").innerHTML = `<h2>Layer map</h2><p class="muted">No model in the run script.</p>`; return; }
+  const color = dev => dev.endsWith(" RAM") ? COLORS().muted : nodeColor(dev);
+  const nowVram = n => { const h = state.hist[n]; return h && h.length ? h[h.length - 1].vram * 2 ** 20 : null; };
+  $("#layer-card").innerHTML = `<h2>Layer map</h2>` + show.map(l => {
+    const range = dev => { const ix = l.layers.map((x, i) => x.dev === dev && !x.mtp ? i : -1).filter(i => i >= 0);
+      return ix.length ? `layers ${ix[0]}–${ix[ix.length - 1]}` : ""; };
+    const names = { input: "input embeddings", output: "output head", vision: "vision projector" };
+    const extras = dev => [l.layers.some(x => x.mtp && x.dev === dev) && "MTP layer",
+      ...Object.entries(l.parts).filter(([, p]) => p.dev === dev).map(([k]) => names[k])].filter(Boolean);
+    const devs = Object.keys(l.per_device).sort((a, b) => (a.endsWith(" RAM") - b.endsWith(" RAM")) || l.devices.indexOf(a) - l.devices.indexOf(b));
+    return `<div class="muted" style="font-size:13px">${esc(l.model)}${l.running ? "" : " · <b>configured, not running</b>"}</div>
+      <div class="layers">${l.layers.map((x, i) => `<div class="${x.mtp ? "mtp" : ""}" style="background-color:${color(x.dev)}" title="layer ${i}${x.mtp ? " (MTP)" : ""} · ${esc(x.dev)} · ${(x.bytes / 2 ** 20).toFixed(0)} MiB"></div>`).join("")}</div>
+      <div class="legend">${devs.map(dev => {
+        const v = !dev.endsWith(" RAM") && nowVram(dev);
+        return `<span><span class="sw" style="background:${color(dev)}"></span><b>${esc(dev)}</b> · ${[range(dev), ...extras(dev)].filter(Boolean).join(", ")} · ${gb(l.per_device[dev])} of weights${v ? ` · ${gb(v)} VRAM in use now` : ""}</span>`;
+      }).join("")}</div>`;
+  }).join(`<hr style="border:0;border-top:1px solid var(--line);margin:14px 0">`);
+}
+
+function renderLlama() {
+  if ($("#tab-llama").hidden) return;
+  $("#llama-nodes").innerHTML = llama.order.map(renderLlamaNode).join("");
+  renderLayers();
+  const rows = llama.order.flatMap(n => ((llama.nodes[n] || {}).requests || []).map(r => ({ ...r, n })))
+    .sort((a, b) => b.end - a.end).slice(0, 40);
+  $("#req-rows").innerHTML = rows.map(r => `<tr>
+    <td>${when(r.end)}</td>
+    ${r.cancelled ? `<td colspan="8" class="muted" style="text-align:center">stopped before it finished</td><td>${n0(r.ctx)}</td>` : `
+    <td>${n0(r.prompt)}</td><td>${n0(r.reused)}</td><td>${n0(r.prefill_tokens)}</td><td>${n0(r.decode_tokens)}</td>
+    <td>${tps(r.prefill_tps)}</td><td>${tps(r.decode_tps)}</td><td>${pct(r.draft_rate)}</td>
+    <td>${r.start ? took(r.end - r.start) : "–"}</td><td>${n0(r.ctx)}</td>`}</tr>`).join("")
+    || `<tr><td colspan="10" class="muted" style="text-align:center">no requests yet</td></tr>`;
+  for (const c of LLAMA_CHARTS) drawChart(c);
+}
+const took = s => s < 60 ? s.toFixed(1) + " s" : dur(s);
+// a time today, with the date before that
+const when = t => { const d = new Date(t * 1000);
+  return (d.toDateString() === new Date().toDateString() ? "" : d.toLocaleDateString(undefined, { month: "short", day: "numeric" }) + ", ") + d.toLocaleTimeString(); };
+
+function showTab(t) {
+  document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.t === t));
+  $("#tab-overview").hidden = t !== "overview"; $("#tab-llama").hidden = t !== "llama";
+  $("#range").hidden = t !== "overview";
+  clearInterval(llama.timer);
+  if (t === "llama") { pollLlama(); llama.timer = setInterval(pollLlama, 2000); } else drawCharts();
+  try { localStorage.setItem("llmdash-tab", t); } catch {}
+}
+for (const b of document.querySelectorAll("#tabs button")) b.onclick = () => showTab(b.dataset.t);
+
+function updateKeyBtn() { $("#keybtn").textContent = getKey() ? "Forget key" : "Set key"; }
+$("#keybtn").onclick = () => { if (getKey()) setKey(""); else { const k = prompt(KEY_PROMPT); if (k) setKey(k.trim()); } updateKeyBtn(); };
+for (const b of document.querySelectorAll("#range button")) b.onclick = () => {
+  state.range = +b.dataset.r; document.querySelectorAll("#range button").forEach(x => x.classList.toggle("on", x === b)); drawCharts(); };
+window.addEventListener("resize", drawCharts);
+window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", render);
+setupCharts("#charts", CHARTS); setupCharts("#llama-charts", LLAMA_CHARTS); updateKeyBtn(); poll(); setInterval(poll, 5000);
+// #overview or #llama in the address picks the tab; otherwise the last one used
+showTab(["#overview", "#llama"].includes(location.hash) ? location.hash.slice(1)
+  : (() => { try { return localStorage.getItem("llmdash-tab") || "overview"; } catch { return "overview"; } })());
+</script>
+</body>
+</html>
