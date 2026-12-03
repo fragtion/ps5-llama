@@ -56,6 +56,10 @@ projector, at 262,144 tokens of q4_0 KV. Measured on the console, 2026-11-23:
 | 241K tokens | 96 tok/s | 13.7 tok/s | 4/4 |
 | 259K tokens (99% of the context) | 91 tok/s | 13.2 tok/s | 4/4 |
 
+- **Newer builds are faster at depth:** on 2026-12-03 (llama.cpp ff37ac728, Mesa 26.3.1, kernel
+  build 768f934) a 244K-token recall got 4/4 at 100 tok/s prompt read and **21.4 tok/s**
+  generation (13.4 on the previous build). llama-bench: generation 44.4 tok/s (was 42.5), and
+  38.6 at 32K of context (was 32.8).
 - **Faster edits (n-gram drafting):** `--spec-type ngram-mod` guesses the next tokens from text
   already in the conversation and checks them in one batch; the model still decides every token,
   so quality is unchanged. Rewriting a 190-line Python file with a rename ran at 59 tok/s instead of ~35, with 87%
@@ -74,9 +78,10 @@ projector, at 262,144 tokens of q4_0 KV. Measured on the console, 2026-11-23:
 **It needs llama.cpp patches** ([`patches/`](patches)). Inkling's attention adds a
 relative-position bias. Without a GPU kernel for it, llama.cpp materialises that bias, which costs a
 3.4 GB compute buffer at 32K and rules out 262K. PR #32740 computes it inside flash attention
-instead (242 MB at 32K on Vulkan). Upstream now has its API, CPU reference and Inkling graph
-(#32740, #33016, #33053), but no Vulkan kernel, so we build on master 074f1f3f7 and add that kernel
-from the PR's full version plus two fixes of ours; see [`build-llama.sh`](bin/build-llama.sh).
+instead (242 MB at 32K on Vulkan). Upstream now has all of it, Vulkan kernel and q4_0/q8_0 KV
+included (#32740, #33053, #32898, #33178), so we build on master ff37ac728 with one patch of ours,
+which caps a flash-attention scratch buffer that otherwise grows with the context; see
+[`build-llama.sh`](bin/build-llama.sh).
 
 ## What you need
 
@@ -263,8 +268,9 @@ udevadm trigger -s devfreq -c add   # applies the GPU governor now; no-op on ker
 ps5-linux publishes each kernel as a `linux-ps5` deb on the
 [ps5-linux-patches releases](https://github.com/ps5-linux/ps5-linux-patches/releases), so a new
 kernel doesn't need a new image. [`ps5-kernel`](bin/ps5-kernel) installs one pinned
-release, currently **7.3.3** (`kernel-7.3.3-1472828`; the script checks the deb's SHA-256), in
-place of the running one:
+release, currently **7.3.3** (`kernel-7.3.3-768f934`; the script checks the deb's SHA-256), in
+place of the running one. ps5-linux also rebuilds a version with new patches; `ps5-kernel` records
+which build it installed, so a newer build of the running version installs in place:
 
 ```bash
 ps5-kernel install    # install 7.3.3; the next jailbreak boots it
@@ -321,7 +327,8 @@ After Part 0, everything lives under `/root`.
    git clone https://github.com/fragtion/ps5-llama /root/ps5-llama && cd /root/ps5-llama
    mkdir -p /root/bin && cp bin/* /root/bin/
    /root/bin/build-llama.sh
-   /root/llm/master/build/bin/test-flash-attn-indexed-bias   # flash attention on this GPU: exits 0
+   cd /root/llm/master && LD_LIBRARY_PATH=build/bin build/bin/test-backend-ops -b Vulkan0 -o FLASH_ATTN_EXT
+   # flash attention on this GPU, Inkling's bias included: ends with "2/2 backends passed"
    ```
 2. **Fetch the model and projector** (9.1 GB, checksummed):
 
@@ -449,9 +456,7 @@ bin/
   ps5-fan                       fan target / full speed / back to automatic (kernel 7.1 and 7.3)
   ps5-kernel                    kernel updates from ps5-linux-patches releases
 patches/
-  01-vulkan-flash-attn-indexed-bias.patch   PR #32740's Vulkan kernel: Inkling's bias inside FA
-  02-vulkan-indexed-bias-quant-kv.patch     ours: q4_0/q8_0 K/V for it on Vulkan
-  03-vulkan-fa-dequant-kv-cap.patch         ours: GGML_VK_FA_DEQUANT_KV_MAX_MB caps the FA K/V scratch
+  01-vulkan-fa-dequant-kv-cap.patch         GGML_VK_FA_DEQUANT_KV_MAX_MB caps the FA K/V scratch
 system/                       Part 0: tuning for the console, and the llama-server unit
   sysctl.d/90-llm-memory.conf   vm.min_free_kbytes
   sysctl.d/91-llm-net.conf      BBR + fq, no slow start after idle
@@ -473,8 +478,9 @@ docs/screenshots/             the dashboard images in this README
   `ps5-linux-tools`.
 - **[soniciso1/ps5-linux-loader](https://github.com/soniciso1/ps5-linux-loader)**: the 13.60
   loader build that worked on our console.
-- **[llama.cpp](https://github.com/ggml-org/llama.cpp)**: the Vulkan backend, and pwilkin's
-  indexed-bias flash attention (PR #32740), which makes Inkling's long context fit.
+- **[llama.cpp](https://github.com/ggml-org/llama.cpp)**: the Vulkan backend, pwilkin's
+  indexed-bias flash attention (PR #32740) and Ruben Ortlam's Vulkan kernel for it (#32898), which
+  make Inkling's long context fit.
 - **[Thinking Machines](https://huggingface.co/thinkingmachines/Inkling-2-Mini)** for Inkling-2-Mini,
   and **[unsloth](https://huggingface.co/unsloth/Inkling-2-Mini-GGUF)** for the GGUF quants.
 

@@ -17,7 +17,7 @@
 cd /root/llm/master
 LD_LIBRARY_PATH=/root/llm/master/build/bin
 export LD_LIBRARY_PATH
-# Cap llama.cpp's f16 K/V scratch for flash attention (patches/03). Uncapped it grows by 4 KiB per
+# Cap llama.cpp's f16 K/V scratch for flash attention (patches/01). Uncapped it grows by 4 KiB per
 # context token and never shrinks. Up to ~32K of context prompt reads keep the faster path.
 GGML_VK_FA_DEQUANT_KV_MAX_MB=128
 export GGML_VK_FA_DEQUANT_KV_MAX_MB

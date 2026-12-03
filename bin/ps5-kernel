@@ -10,11 +10,12 @@
 # The jailbreak boots /boot/efi/bzImage and initrd.img; the deb's postinst copies the new kernel there.
 set -e
 
-VER=7.3.3 TAG=kernel-7.3.3-1472828
-SHA=b5ee7308d73265d7f1d40d7c6bbf98d7aa4dc45451b2639ff854843b9d25a569
+VER=7.3.3 TAG=kernel-7.3.3-768f934
+SHA=cafd1e4f375c2425b37dfea4c7e98debc50c2ec363dbc2d428f53bebdff944b6
 
 EFI=/boot/efi
 DEBS=/root/kernel-debs
+MARK=/var/lib/ps5-kernel/installed   # the release tag ps5-kernel last installed: builds of one version share it
 
 die() { echo "ps5-kernel: $*" >&2; exit 1; }
 need_root() { [ "$(id -u)" = 0 ] || die "run as root"; }
@@ -42,6 +43,7 @@ install_deb() {
   touch /lib/modules/$VER
   dpkg --force-hold --configure linux-ps5
   echo "linux-ps5 hold" | dpkg --set-selections   # the image holds it, so apt leaves the kernel alone
+  mkdir -p "$(dirname $MARK)" && echo $TAG > $MARK
 }
 
 booting() {   # which kernel /boot/efi/bzImage is
@@ -54,14 +56,17 @@ booting() {   # which kernel /boot/efi/bzImage is
 case "${1:-status}" in
   status)
     echo "running   $(uname -r)"
-    echo "package   linux-ps5 $(dpkg-query -W -f='${Version} (${db:Status-Abbrev})' linux-ps5 2>/dev/null)"
+    echo "package   linux-ps5 $(dpkg-query -W -f='${Version} (${db:Status-Abbrev})' linux-ps5 2>/dev/null), build $(cat $MARK 2>/dev/null || echo unknown)"
     echo "next boot $(booting) (/boot/efi/bzImage)"
     echo "pinned    $VER ($TAG)" ;;
 
   install)
     need_root
-    [ "$(uname -r)" != $VER ] || die "already running $VER"
-    [ ! -e /lib/modules/$VER ] || die "/lib/modules/$VER exists already (ps5-kernel status)"
+    [ "$(cat $MARK 2>/dev/null)" != $TAG ] || die "$TAG is installed already (ps5-kernel status)"
+    # A new build of the installed version replaces it in place; a new version needs a fresh directory
+    if [ "$(dpkg-query -W -f='${Version}' linux-ps5 2>/dev/null)" != $VER ]; then
+      [ ! -e /lib/modules/$VER ] || die "/lib/modules/$VER exists already (ps5-kernel status)"
+    fi
     mountpoint -q $EFI || die "$EFI isn't mounted"
     [ "$(free_mb /)" -ge 600 ] || die "needs 600 MB free on /, has $(free_mb /)"
     [ "$(free_mb $EFI)" -ge 50 ] || die "needs 50 MB free on $EFI, has $(free_mb $EFI)"
@@ -69,7 +74,7 @@ case "${1:-status}" in
     cmp -s /boot/vmlinuz-$VER $EFI/bzImage && cmp -s /boot/initrd.img-$VER $EFI/initrd.img ||
       die "the postinst didn't set up $VER: check $EFI/bzImage and initrd.img before the next jailbreak!"
     echo
-    echo "installed $VER; the next jailbreak boots it. To switch now: ps5-kernel try" ;;
+    echo "installed $VER ($TAG); the next jailbreak boots it. To switch now: ps5-kernel try" ;;
 
   try)
     need_root
