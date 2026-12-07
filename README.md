@@ -52,7 +52,7 @@ Pick one model; the console holds one at a time.
 | Quant, files | unsloth UD-IQ2_XXS, 23.4 GB | unsloth UD-IQ2_XXS, 8.5 GB + 0.6 GB vision |
 | Context | 262,144, text only | 262,144 with vision |
 | Generation, short prompt | ~64 tok/s | ~44 tok/s |
-| Agentic coding (7 repo tasks with hidden tests, 3 runs) | **20/21**, 4.6 min a task | 18/21, 10.5 min a task |
+| Agentic coding (7 repo tasks with hidden tests, 3 runs) | **20/21**, 4.6 min a task (and 7/7 with the final flags) | 18/21, 10.5 min a task |
 | Run script | [`run-llama.sh`](bin/run-llama.sh) | [`run-llama-inkling.sh`](bin/run-llama-inkling.sh) |
 
 Qwen4 is the stronger and faster model, so it's the default. Take Inkling when you need images.
@@ -75,6 +75,14 @@ at unsloth's UD-IQ2_XXS quant, at 262,144 tokens of q4_0 KV. Measured on the con
 In the long-prompt recall, the fourth question asked which file came third in the prompt. Qwen4
 named the wrong one, then listed the first three files in the right order. Inkling scored 4/4 on
 the same test, but at 21 tok/s.
+
+**Agentic coding** (7 small repo tasks: the model reads, edits and tests the code through tool calls,
+then hidden tests check the result):
+- **These exact flags:** 7/7 on 2026-12-07, with no memory trouble. 4.9 min and 14.4K generated
+  tokens a task; the deepest context was 49K. One malformed tool call and one failed edit, both
+  recovered.
+- **Earlier runs:** at 128K and `-ub 512`, 20/21 over three runs. Inkling UD-IQ2_XXS scored 18/21
+  at 10.5 min a task, and Inkling IQ3_S scored 19/21.
 
 - **How 23 GB runs on a 16 GB console:** the second of its two files is a single 11.5 GB per-layer
   embedding table. llama.cpp maps it and reads the rows each token needs from disk (`-lzm on`),
