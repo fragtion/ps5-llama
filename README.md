@@ -1,8 +1,8 @@
 # ps5-llama
 
-**A jailbroken PlayStation 5 as an LLM server: Inkling-2-Mini with vision at the full 262K
-context.** `llama-server` is the API, a small dashboard shows what the console is doing, and
-everything else that would take memory from the model is gone.
+**A jailbroken PlayStation 5 as an LLM server: Qwen4-35B-A3B at the full 262K context, or
+Inkling-2-Mini with vision.** `llama-server` is the API, a small dashboard shows what the console
+is doing, and everything else that would take memory from the model is gone.
 
 <p align="center">
   <img src="docs/screenshots/overview.png" alt="The dashboard: temperature, fan, llama.cpp on/off, memory, disks, services and graphs" width="49%">
@@ -45,6 +45,58 @@ everything else that would take memory from the model is gone.
 
 ## What you get
 
+Pick one model; the console holds one at a time.
+
+| | Qwen4-35B-A3B (default) | Inkling-2-Mini |
+|---|---|---|
+| Quant, files | unsloth UD-IQ2_XXS, 23.4 GB | unsloth UD-IQ2_XXS, 8.5 GB + 0.6 GB vision |
+| Context | 262,144, text only | 262,144 with vision |
+| Generation, short prompt | ~64 tok/s | ~44 tok/s |
+| Agentic coding (7 repo tasks with hidden tests, 3 runs) | **20/21**, 4.6 min a task | 18/21, 10.5 min a task |
+| Run script | [`run-llama.sh`](bin/run-llama.sh) | [`run-llama-inkling.sh`](bin/run-llama-inkling.sh) |
+
+Qwen4 is the stronger and faster model, so it's the default. Take Inkling when you need images.
+Inkling also comes as ISTA-DASLab's GSQ-RCO IQ3_S, the better quant of it (19/21 on the same
+tasks, and it passed every check of a small quality set that UD-IQ2_XXS fails), at 128K text only
+or 64K with vision: [`run-llama-inkling-iq3s.sh`](bin/run-llama-inkling-iq3s.sh).
+
+### Qwen4-35B-A3B
+
+[Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) (35B parameters, 3B active per token)
+at unsloth's UD-IQ2_XXS quant, at 262,144 tokens of q4_0 KV. Measured on the console, 2026-12-07
+(llama.cpp 8387d233a with the two [patches](patches)):
+
+| Prompt | Prompt read | Generation | Recall (4 facts spread through the prompt) |
+|---|---|---|---|
+| short (rewriting a 190-line file with a rename) | 395 tok/s | 64 tok/s, output exact | — |
+| short (new text) | — | 64 tok/s | — |
+| 217K tokens | 207 tok/s (17.5 min) | **36 tok/s** | 3/4 |
+
+In the long-prompt recall, the fourth question asked which file came third in the prompt. Qwen4
+named the wrong one, then listed the first three files in the right order. Inkling scored 4/4 on
+the same test, but at 21 tok/s.
+
+- **How 23 GB runs on a 16 GB console:** the second of its two files is a single 11.5 GB per-layer
+  embedding table. llama.cpp maps it and reads the rows each token needs from disk (`-lzm on`),
+  so it never has to fit in memory. The layers themselves don't fit the 8 GiB VRAM carve-out
+  either: `GGML_VK_ALLOW_SYSMEM_FALLBACK=1` lets them spill into GTT, the system RAM the GPU maps,
+  and the GPU still does all the math. Experts on the CPU instead run about 5x slower.
+- **Text only at 262K:** the vision projector doesn't fit beside 262K (about 0.5 GB short). With
+  ggml-org's Q8_0 projector and `-ub 128` it read pictures but ran out of memory at ~50K of
+  context. For images, use Inkling.
+- **Thinking** is on by default. Per request: `"chat_template_kwargs": {"reasoning_effort": "low"}`
+  (`low`, `high` or `xhigh`), or `{"enable_thinking": false}` to turn it off. Other effort names
+  are rejected with an HTTP 500 by the chat template.
+- **Memory is the tight spot.** Two flags are required:
+  - **`-ub 256`:** with `-ub 512` the console ran out of memory 45K to 123K tokens into a long
+    prompt. VRAM fills up as the context grows, the GPU driver then moves buffers out to system
+    RAM, and the kernel kills llama-server. At 256, ~45 MB of VRAM was still free at 217K. Short
+    prompts read ~10% slower (395 instead of 443 tok/s).
+  - **`--ctx-checkpoints 1`:** the default number of recurrent-state checkpoints ran the console
+    out of memory too.
+
+### Inkling-2-Mini with vision
+
 [Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) (26.4B parameters, 3.4B
 active per token, natively multimodal) at unsloth's UD-IQ2_XXS quant (8.5 GB), with its F16 vision
 projector, at 262,144 tokens of q4_0 KV. Measured on the console, 2026-11-23:
@@ -75,21 +127,27 @@ projector, at 262,144 tokens of q4_0 KV. Measured on the console, 2026-11-23:
   bug, and tool calls work. A harder coding task at `reasoning_effort: medium` spent its whole
   6,000-token budget thinking, so give hard tasks room.
 
-**It needs llama.cpp patches** ([`patches/`](patches)). Inkling's attention adds a
-relative-position bias. Without a GPU kernel for it, llama.cpp materialises that bias, which costs a
-3.4 GB compute buffer at 32K and rules out 262K. PR #32740 computes it inside flash attention
-instead (242 MB at 32K on Vulkan). Upstream now has all of it, Vulkan kernel and q4_0/q8_0 KV
-included (#32740, #33053, #32898, #33178), so we build on master ff37ac728 with one patch of ours,
-which caps a flash-attention scratch buffer that otherwise grows with the context; see
-[`build-llama.sh`](bin/build-llama.sh).
+**llama.cpp, two patches** ([`patches/`](patches)), on master 8387d233a; see
+[`build-llama.sh`](bin/build-llama.sh):
+
+- **01, ours:** caps a flash-attention scratch buffer that otherwise grows with the context.
+- **02, upstream Vulkan PRs that aren't merged yet:** fused MoE expert kernels and several
+  smaller fusions that speed up Qwen4 (#33745, #33170, #33287, #33286, #33488, and Qwen4's
+  sigmoid gate).
+
+Inkling needs nothing extra any more. Its attention adds a relative-position bias; without a GPU
+kernel for it, llama.cpp materialises that bias, which costs a 3.4 GB compute buffer at 32K and
+rules out 262K. PR #32740 computes it inside flash attention instead (242 MB at 32K on Vulkan), and
+upstream now has all of it, Vulkan kernel and q4_0/q8_0 KV included (#32740, #33053, #32898,
+#33178).
 
 ## What you need
 
 - **A PS5 that can be jailbroken.** This guide was written on firmware **13.60**, and the loader
   it uses is built for exactly that firmware ([Part 0](#0-boot-linux)). Don't update a console you
   want to use for this: newer firmware can close the exploit.
-- **A USB SSD or drive** for Ubuntu and the model: 32 GB at minimum, which is tight (see
-  [disk space](#disk-space)). A second drive for the models helps.
+- **A USB SSD or drive** for Ubuntu and the model: 32 GB at minimum. That holds Qwen4 with ~1.5 GB
+  to spare, or Inkling with room left over (see [disk space](#disk-space)).
 - **A PC on the same LAN** to host the jailbreak page, flash the drive and SSH in.
 - **Cooling.** Read the [warning](#ps5-llama) above.
 
@@ -99,14 +157,17 @@ which caps a flash-attention scratch buffer that otherwise grows with the contex
    clients (OpenAI API, no key)                browser
                  |                                 |
        <console>:1234  llama-server        <console>:80  llm-dash
-         Inkling-2-Mini + vision projector, 262K q4_0 KV, all in GPU memory
+         Qwen4-35B-A3B, 262K q4_0 KV (or Inkling-2-Mini + vision projector)
 ```
 
 - **Memory.** Linux on a PS5 sees ~7 GB of ordinary RAM, plus the GPU's memory: an 8 GiB VRAM
-  carve-out and GTT, from the same 16 GB pool. The model and its KV cache sit in GPU memory;
-  nothing streams from disk at inference time, so the weights can live on a cheap USB drive.
-- **Why Inkling fits 262K.** Only 8 of its layers keep a full-length KV cache; the rest use a
-  1,024-token sliding window.
+  carve-out and GTT, from the same 16 GB pool. The model's layers and its KV cache sit in GPU
+  memory. Inkling reads nothing from disk at inference time. Qwen4 reads rows of its per-layer
+  embedding table from disk as it goes, so its model files belong on the console's own drive, not
+  on a network share.
+- **Why 262K fits.** Inkling: only 8 of its layers keep a full-length KV cache; the rest use a
+  1,024-token sliding window. Qwen4: 30 of its 41 layers are recurrent, with a fixed-size state
+  instead of a KV cache.
 
 ---
 
@@ -329,18 +390,30 @@ After Part 0, everything lives under `/root`.
    /root/bin/build-llama.sh
    cd /root/llm/master && LD_LIBRARY_PATH=build/bin build/bin/test-backend-ops -b Vulkan0 -o FLASH_ATTN_EXT
    # flash attention on this GPU, Inkling's bias included: ends with "2/2 backends passed"
+   # the same with -o MUL_MAT_ID and -o TOPK_MOE checks the MoE kernels from patch 02
    ```
-2. **Fetch the model and projector** (9.1 GB, checksummed):
+2. **Fetch a model** (checksummed). `MODEL` picks which; the run script must match it (step 3):
 
    ```bash
-   /root/bin/fetch-models.sh
+   /root/bin/fetch-models.sh                        # Qwen4-35B-A3B, 23.4 GB
+   MODEL=inkling /root/bin/fetch-models.sh          # Inkling-2-Mini + vision projector, 9.1 GB
+   MODEL=inkling-iq3s /root/bin/fetch-models.sh     # Inkling-2-Mini GSQ-RCO IQ3_S, 11.4 GB
    ```
 
-   To use a second drive, run `MODELS=/mnt/ssd/models /root/bin/fetch-models.sh`, then symlink both
-   files into `/root/models`. An NTFS SSD mounts with the kernel's `ntfs3` driver:
+   Keep Qwen4 on the console's own drive: it reads from its second file while it generates.
+   Inkling can live on a second drive: run `MODELS=/mnt/ssd/models /root/bin/fetch-models.sh`,
+   then symlink the files into `/root/models`. An NTFS SSD mounts with the kernel's `ntfs3` driver:
    `UUID=<uuid> /mnt/ssd ntfs3 noatime,uid=0,gid=0,nofail,x-systemd.device-timeout=10s 0 0`.
-3. **Install the service and start it.** It starts at boot from then on, and loading takes about a
-   minute.
+   `ntfs3` refuses a drive Windows didn't shut down cleanly; with the models on it the server then
+   can't start, so run `chkdsk /f` on it from Windows if the mount fails.
+3. **Pick the run script, install the service and start it.** `/root/bin/run-llama.sh` is Qwen4.
+   For Inkling, copy its script over it first:
+
+   ```bash
+   cp /root/bin/run-llama-inkling.sh /root/bin/run-llama.sh        # or run-llama-inkling-iq3s.sh
+   ```
+
+   The service starts at boot from then on, and loading takes one to two minutes.
 
    ```bash
    cp system/systemd/llama-server.service /etc/systemd/system/
@@ -348,9 +421,10 @@ After Part 0, everything lives under `/root`.
    systemctl daemon-reload && systemctl enable --now llama-server
    ```
 
-   The OpenAI-compatible API is then at `http://<console>:1234/v1`, with `inkling-2-mini` as the model
-   name and no API key: anyone on the LAN can use it. Images go in as `image_url` parts, as with any
-   OpenAI vision model. llama.cpp's web UI is at `http://<console>:1234`.
+   The OpenAI-compatible API is then at `http://<console>:1234/v1`, with `qwen4` (or
+   `inkling-2-mini`) as the model name and no API key: anyone on the LAN can use it. With Inkling,
+   images go in as `image_url` parts, as with any OpenAI vision model. llama.cpp's web UI is at
+   `http://<console>:1234`.
 4. **Install the dashboard.**
 
    ```bash
@@ -362,7 +436,7 @@ After Part 0, everything lives under `/root`.
 
    Its buttons (fan, llama.cpp on/off) ask once for that key.
 
-The [run script](bin/run-llama.sh) holds the model flags, each explained there.
+The run scripts hold the model flags, each explained there.
 
 ## Day to day
 
@@ -372,12 +446,18 @@ tail -f /root/logs/llama-server.log     # every request's prompt and generation 
 ps5-fan                                 # temperature and fan (see Temperatures)
 ```
 
-- **Reasoning effort** is set per request:
-  `"chat_template_kwargs": {"reasoning_effort": "low"}`. The levels are `none`, `minimal`, `low`,
-  `medium`, `high` and `max`; without one the template thinks at `high`.
-- **More headroom:** change `-ub 512` to `-ub 256` in `/root/bin/run-llama.sh` for ~850 MB more
-  free RAM. Prompts then read in somewhat slower (not yet measured on the PS5). Then
-  `systemctl restart llama-server`.
+- **Reasoning effort** is set per request with `"chat_template_kwargs": {"reasoning_effort": "low"}`.
+  The levels differ by model:
+  - **Qwen4:** `low`, `high` and `xhigh`; `{"enable_thinking": false}` turns thinking off. Any
+    other name makes the chat template fail with an HTTP 500.
+  - **Inkling:** `none`, `minimal`, `low`, `medium`, `high` and `max`; without one the template
+    thinks at `high`.
+- **Switching models:** fetch the other model ([Setup](#setup), step 2; delete the old files
+  first if the drive is 32 GB), copy its run script over `/root/bin/run-llama.sh`, then
+  `systemctl restart llama-server`. The service and the dashboard follow whatever that script runs.
+- **More headroom (Inkling):** change `-ub 512` to `-ub 256` in `/root/bin/run-llama.sh` for
+  ~850 MB more free RAM. Prompts then read in somewhat slower. Then
+  `systemctl restart llama-server`. Qwen4's script already uses `-ub 256`.
 - **Rebuilding** (new patches or a new llama.cpp commit): `llm-mode off`, `build-llama.sh`,
   `llm-mode on`. The build needs the memory the server holds.
 
@@ -403,13 +483,18 @@ NetworkManager reports address conflicts. `92-llm-arp.conf` fixes it.
 
 
 #### Disk space
-A 32 GB drive fits the debloated Ubuntu, the build and the 9.1 GB of model files, with little to
-spare. A second drive for `/root/models` (symlinked) is the easy fix; NTFS works (`ntfs3`).
+A 32 GB drive fits the debloated Ubuntu, the build and one model:
+- **Qwen4** (23.4 GB) leaves ~1.5 GB free. Nothing else fits beside it, and the build needs about
+  1 GB, so run `apt clean` and `journalctl --vacuum-size=100M` before rebuilding.
+- **Inkling** (9.1 GB, or 11.4 GB for IQ3_S) leaves room to spare. A second drive for
+  `/root/models` (symlinked) works too; NTFS works (`ntfs3`, see [Setup](#setup), step 2).
 
 #### Out of memory
 Pinned GPU memory can't be swapped. `oom.conf` has systemd-oomd kill llama-server first under
-sustained memory pressure, so SSH stays reachable. If that happens at 262K with vision, switch to
-`-ub 256` (see [Day to day](#day-to-day)).
+sustained memory pressure, so SSH stays reachable. A sudden spike gets the kernel's own OOM
+killer instead, and systemd restarts the server. With Inkling at 262K, switch to `-ub 256` (see
+[Day to day](#day-to-day)). With Qwen4, keep `-ub 256` and `--ctx-checkpoints 1`, and don't add
+its vision projector at 262K.
 
 #### Temperatures
 `cat /sys/class/hwmon/hwmon*/temp1_input` gives the CPU temperature in millidegrees (`k10temp`).
@@ -449,14 +534,17 @@ ps5-fan pwm 150         # 7.3 only: a fixed duty, 0-255
 ```
 bin/
   build-llama.sh                Vulkan build at a pinned commit, patches/ applied in order
-  fetch-models.sh               Inkling-2-Mini + vision projector from Hugging Face, checksummed
-  run-llama.sh                  the llama-server flags
+  fetch-models.sh               a model from Hugging Face, checksummed (MODEL=qwen4|inkling|inkling-iq3s)
+  run-llama.sh                  the llama-server flags: Qwen4-35B-A3B, 262K, text only
+  run-llama-inkling.sh          Inkling-2-Mini UD-IQ2_XXS, 262K with vision
+  run-llama-inkling-iq3s.sh     Inkling-2-Mini GSQ-RCO IQ3_S, 128K text only (64K with vision)
   llm-mode                      on / off / status
   wait-gpu                      runs before llama-server: waits until llama.cpp sees the GPU
   ps5-fan                       fan target / full speed / back to automatic (kernel 7.1 and 7.3)
   ps5-kernel                    kernel updates from ps5-linux-patches releases
 patches/
   01-vulkan-fa-dequant-kv-cap.patch         GGML_VK_FA_DEQUANT_KV_MAX_MB caps the FA K/V scratch
+  02-vulkan-prs.patch                       upstream Vulkan PRs not merged yet (Qwen4's MoE speed)
 system/                       Part 0: tuning for the console, and the llama-server unit
   sysctl.d/90-llm-memory.conf   vm.min_free_kbytes
   sysctl.d/91-llm-net.conf      BBR + fq, no slow start after idle
@@ -480,9 +568,14 @@ docs/screenshots/             the dashboard images in this README
   loader build that worked on our console.
 - **[llama.cpp](https://github.com/ggml-org/llama.cpp)**: the Vulkan backend, pwilkin's
   indexed-bias flash attention (PR #32740) and Ruben Ortlam's Vulkan kernel for it (#32898), which
-  make Inkling's long context fit.
+  make Inkling's long context fit; and the authors of the Vulkan PRs in patch 02 (#33745, #33170,
+  #33287, #33286, #33488).
+- **[Qwen](https://huggingface.co/Qwen/Qwen4-35B-A3B)** for Qwen4-35B-A3B (Apache-2.0), and
+  **[unsloth](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF)** for its GGUF quants.
 - **[Thinking Machines](https://huggingface.co/thinkingmachines/Inkling-2-Mini)** for Inkling-2-Mini,
-  and **[unsloth](https://huggingface.co/unsloth/Inkling-2-Mini-GGUF)** for the GGUF quants.
+  **[unsloth](https://huggingface.co/unsloth/Inkling-2-Mini-GGUF)** for its GGUF quants, and
+  **[ISTA-DASLab](https://huggingface.co/ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF)** for the GSQ-RCO
+  IQ3_S.
 
 ## Warranty
 

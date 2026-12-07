@@ -328,11 +328,8 @@ def log_follower():
 _gguf = {}
 
 
-def gguf_layers(path):
-    """Bytes per block, the input and output tensors and the MTP layer count, from a GGUF header."""
-    st = os.stat(path)
-    if (path, st.st_mtime) in _gguf:
-        return _gguf[(path, st.st_mtime)]
+def gguf_header(path):
+    """A GGUF file's metadata (arrays skipped), its tensors as (offset, name) and where tensor data starts."""
     with open(path, "rb") as f:
         rd = lambda fmt: struct.unpack("<" + fmt, f.read(struct.calcsize("<" + fmt)))[0]
         rstr = lambda: f.read(rd("Q")).decode("utf-8", "replace")
@@ -366,18 +363,32 @@ def gguf_layers(path):
             rd("I")                 # type
             tensors.append((rd("Q"), name))
         align = meta.get("general.alignment") or 32
-        data = (f.tell() + align - 1) // align * align
-    # each tensor runs to the next one's start (padding included), the last one to the end of the file
-    tensors.sort()
-    ends = [o for o, _ in tensors[1:]] + [st.st_size - data]
+        return meta, tensors, (f.tell() + align - 1) // align * align
+
+
+def gguf_layers(path):
+    """Bytes per block, the input and output tensors and the MTP layer count, from a GGUF header. A split
+    model (...-00001-of-0000N.gguf) is read across all its files."""
+    st = os.stat(path)
+    if (path, st.st_mtime) in _gguf:
+        return _gguf[(path, st.st_mtime)]
+    meta = gguf_header(path)[0]
+    paths = [path]
+    if (n := meta.get("split.count") or 1) > 1 and (m := re.match(r"(.*-)00001(-of-\d{5}\.gguf)$", path)):
+        paths = [f"{m[1]}{i:05d}{m[2]}" for i in range(1, n + 1)]
     blocks, inp, out = collections.Counter(), 0, 0
-    for (off, name), end in zip(tensors, ends):
-        if m := re.match(r"blk\.(\d+)\.", name):
-            blocks[int(m[1])] += end - off
-        elif name.startswith("token_embd"):
-            inp += end - off
-        else:
-            out += end - off
+    for p in paths:
+        _, tensors, data = gguf_header(p)
+        # each tensor runs to the next one's start (padding included), the last one to the end of the file
+        tensors.sort()
+        ends = [o for o, _ in tensors[1:]] + [os.path.getsize(p) - data]
+        for (off, name), end in zip(tensors, ends):
+            if m := re.match(r"blk\.(\d+)\.", name):
+                blocks[int(m[1])] += end - off
+            elif name.startswith(("token_embd", "per_layer_token_embd")):  # input embeddings stay in host RAM
+                inp += end - off
+            else:
+                out += end - off
     nextn = next((v for k, v in meta.items() if k.endswith(".nextn_predict_layers")), 0) or 0
     result = {"blocks": [blocks[i] for i in range(max(blocks) + 1)], "input": inp, "output": out,
               "nextn": nextn}

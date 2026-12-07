@@ -1,5 +1,5 @@
 [Unit]
-Description=llama-server (Inkling-2-Mini, 262K context, vision)
+Description=llama-server (Qwen4-35B-A3B, 262K context)
 # models on another drive: name its mount point here instead
 RequiresMountsFor=/root/models
 
