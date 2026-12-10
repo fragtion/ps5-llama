@@ -271,6 +271,10 @@ apt purge -y plymouth gnome-calculator gnome-calendar gnome-characters gnome-clo
 apt purge -y power-profiles-daemon switcheroo-control rtkit
 apt purge -y fwupd fwupd-signed modemmanager restic aspell aspell-en cracklib-runtime
 
+# audio and printing: the console has neither
+apt purge -y pipewire-audio wireplumber pulseaudio cups-daemon legacy-printer-app \
+  libpappl-retrofit1 libpappl1t64
+
 # everything the above left orphaned (several hundred packages)
 apt autoremove --purge -y
 
