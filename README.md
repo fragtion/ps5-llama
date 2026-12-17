@@ -72,8 +72,8 @@ at unsloth's UD-IQ2_XXS quant, at 262,144 tokens of q4_0 KV. Measured on the con
 | short (new text) | — | 64 tok/s | — |
 | 217K tokens | 207 tok/s (17.5 min) | **36 tok/s** | 3/4 |
 
-**The current build is faster** (llama.cpp b13412 with the patches rebased, 2026-12-17; same flags,
-same console):
+**The current build is faster.** Since 2026-12-17 the console runs llama.cpp b13412 with the patches
+rebased (same flags, same console):
 
 | | 8387d233a | b13412 |
 |---|---|---|
