@@ -72,7 +72,22 @@ at unsloth's UD-IQ2_XXS quant, at 262,144 tokens of q4_0 KV. Measured on the con
 | short (new text) | — | 64 tok/s | — |
 | 217K tokens | 207 tok/s (17.5 min) | **36 tok/s** | 3/4 |
 
-In the long-prompt recall, the fourth question asked which file came third in the prompt. Qwen4
+**The current build is faster** (llama.cpp b13412 with the patches rebased, 2026-12-17; same flags,
+same console):
+
+| | 8387d233a | b13412 |
+|---|---|---|
+| Generation, short prompt | 64.0 tok/s | **69.6 tok/s** |
+| Prompt read, 3K tokens | 393 tok/s | 412 tok/s |
+| Prompt read, 39K tokens | 310 tok/s | **423 tok/s** |
+| Long prompt: read / generation | 207 / 36.7 tok/s (217K) | **362 / 43.7 tok/s** (238K) |
+| GPU memory in system RAM, idle | 4,888 MB | 4,740 MB |
+
+The long prompt got 4/4 on b13412, and the lowest free RAM was 252 MB. The 39K recall gave the same
+answers on both builds. The first request after a start reads prompts more slowly while the GPU
+compiles its shaders.
+
+In the 217K recall on 8387d233a, the fourth question asked which file came third in the prompt. Qwen4
 named the wrong one, then listed the first three files in the right order. Inkling scored 4/4 on
 the same test, but at 21 tok/s.
 
@@ -135,13 +150,14 @@ projector, at 262,144 tokens of q4_0 KV. Measured on the console, 2026-11-23:
   bug, and tool calls work. A harder coding task at `reasoning_effort: medium` spent its whole
   6,000-token budget thinking, so give hard tasks room.
 
-**llama.cpp, two patches** ([`patches/`](patches)), on master 8387d233a; see
+**llama.cpp, two patches** ([`patches/`](patches)), on release b13412 (2026-12-17); see
 [`build-llama.sh`](bin/build-llama.sh):
 
 - **01, ours:** caps a flash-attention scratch buffer that otherwise grows with the context.
-- **02, upstream Vulkan PRs that aren't merged yet:** fused MoE expert kernels and several
-  smaller fusions that speed up Qwen4 (#33745, #33170, #33287, #33286, #33488, and Qwen4's
-  sigmoid gate).
+- **02, upstream Vulkan PRs that aren't merged yet:** fused MoE expert kernels and three smaller
+  changes that speed up Qwen4 (#33745, #33287, #33286, #33488), at their heads of 2026-12-17. Two
+  parts of the earlier patch are upstream now: the topk_moe expert selection (#33170) and the
+  fusion of Qwen4's sigmoid gate (#33710).
 
 Inkling needs nothing extra any more. Its attention adds a relative-position bias; without a GPU
 kernel for it, llama.cpp materialises that bias, which costs a 3.4 GB compute buffer at 32K and
