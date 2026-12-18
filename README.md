@@ -118,6 +118,37 @@ then hidden tests check the result):
   - **`--ctx-checkpoints 1`:** the default number of recurrent-state checkpoints ran the console
     out of memory too.
 
+#### MTP drafting with Qwen's updated head (2026-12-11)
+
+On 12-07 Qwen updated Qwen4's MTP block (`blk.40`), and unsloth re-uploaded every first shard with
+it. The size is the same and only `blk.40`'s bytes differ, so the local shard 1 was patched in place:
+475 MiB fetched by HTTP range, sha256 now `a3279790…cc3b`, matching Hugging Face (was `514843cf…a295`).
+The old bytes are kept beside the model as `.graft-backup`. Shard 2 is unchanged. With MTP off it's
+the same model.
+
+The test used the production flags on llama.cpp 8387d233a, plus `--spec-type draft-mtp
+--spec-draft-n-max N`. Two runs each of a ~600-token code answer, a ~450-token prose answer and a
+9.5K-token prompt, sampled at temperature 0.7. A small quality set passed in every arm.
+
+| Context, drafting | Code tok/s | Prose tok/s | 9.5K prompt | Accepted drafts (code / prose) | Free RAM, lowest |
+|---|---|---|---|---|---|
+| 128K, none | 64-67 | 63-65 | 471 tok/s | — | ~2.0 GB |
+| 128K, MTP 3 | 88-93 | 60-63 | 445 tok/s | 83-86% / 46-48% | ~0.9 GB |
+| 128K, MTP 2 | **89-91** | **68-71** | 444 tok/s | 87-91% / 57-64% | ~0.95 GB |
+| 196K, MTP 2 (draft K/V q4_0, draft ubatch 64) | 87-89 | 62-69 | 427 tok/s; 40K in 137 s | 83-93% / 50-58% | ~0.65 GB |
+| **262K, none (production)** | 64-67 | 63-65 | 472 tok/s; 40K in 124 s | — | ~0.95 GB |
+| 262K, MTP 2 or 3 | fails to start | | | | out of memory |
+
+- **At 262K MTP doesn't fit.** The draft context needs the MTP layer's weights (~475 MB, which
+  production leaves unloaded) plus its own K/V and compute buffers. At 262K that allocation fails
+  even with q4_0 draft K/V and `--spec-draft-n-ubatch 64`, and the kernel's OOM killer ran during
+  the load.
+- **Where it fits, MTP 2 is the better setting:** about +38% on code and +5-10% on prose. Prompts
+  read ~6-10% slower, and it costs ~1.1 GB of RAM.
+- **Production stays at 262K without MTP.** A 196K or 128K context with `--spec-type draft-mtp
+  --spec-draft-n-max 2` is the trade: faster code, less context. The agentic run and very deep
+  prompts at 196K are still untested.
+
 ### Inkling-2-Mini with vision
 
 [Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) (26.4B parameters, 3.4B
