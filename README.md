@@ -72,8 +72,7 @@ at unsloth's UD-IQ2_XXS quant, at 262,144 tokens of q4_0 KV. Measured on the con
 | short (new text) | — | 64 tok/s | — |
 | 217K tokens | 207 tok/s (17.5 min) | **36 tok/s** | 3/4 |
 
-**The current build is faster.** Since 2026-12-17 the console runs llama.cpp b13412 with the patches
-rebased (same flags, same console):
+**Newer builds are faster.** b13412 with the patches rebased (2026-12-17; same flags, same console):
 
 | | 8387d233a | b13412 |
 |---|---|---|
@@ -86,6 +85,19 @@ rebased (same flags, same console):
 The long prompt got 4/4 on b13412, and the lowest free RAM was 252 MB. The 39K recall gave the same
 answers on both builds. The first request after a start reads prompts more slowly while the GPU
 compiles its shaders.
+
+**Since 2026-12-22 the console runs b13590** (2026-12-21), which has most of patch 02 upstream. Same
+flags, generation in tok/s over three runs each, with b13412 run again afterwards as a check:
+
+| | b13412 | b13590 | b13412 again |
+|---|---|---|---|
+| Code | 67.6 / 71.2 / 71.5 | **68.6 / 72.1 / 72.6** | 67.5 / 71.0 |
+| Prose | 66.0 / 68.3 / 68.8 | **67.3 / 69.5 / 70.2** | 66.4 / 68.8 |
+| 9.5K-token prompt | 17.4-17.7 s | 17.4-17.7 s | — |
+
+Recall on b13590: 40K tokens read at 481 tok/s, 4/4; 242K tokens read at 402 tok/s, then 48.1 tok/s
+generation, 4/4, with at least 448 MB of RAM free throughout. That's a different prompt from the
+238K one above, so the two aren't directly comparable.
 
 In the 217K recall on 8387d233a, the fourth question asked which file came third in the prompt. Qwen4
 named the wrong one, then listed the first three files in the right order. Inkling scored 4/4 on
@@ -181,14 +193,15 @@ projector, at 262,144 tokens of q4_0 KV. Measured on the console, 2026-11-23:
   bug, and tool calls work. A harder coding task at `reasoning_effort: medium` spent its whole
   6,000-token budget thinking, so give hard tasks room.
 
-**llama.cpp, two patches** ([`patches/`](patches)), on release b13412 (2026-12-17); see
+**llama.cpp, two patches** ([`patches/`](patches)), on release b13590 (2026-12-21); see
 [`build-llama.sh`](bin/build-llama.sh):
 
 - **01, ours:** caps a flash-attention scratch buffer that otherwise grows with the context.
-- **02, upstream Vulkan PRs that aren't merged yet:** fused MoE expert kernels and three smaller
-  changes that speed up Qwen4 (#33745, #33287, #33286, #33488), at their heads of 2026-12-17. Two
-  parts of the earlier patch are upstream now: the topk_moe expert selection (#33170) and the
-  fusion of Qwen4's sigmoid gate (#33710).
+- **02, an upstream Vulkan PR that isn't merged yet:** #33488 gives every thread of the quantized
+  mat-vec shader the same loop count. The rest of the earlier patch is upstream now: the fused MoE
+  expert kernels (#33745, merged 12-19), the topk_moe expert selection (#33170) and the fusion of
+  Qwen4's sigmoid gate (#33710). #33287 and #33286 were closed in favour of upstream's Vulkan
+  codegen, which b13590 has.
 
 Inkling needs nothing extra any more. Its attention adds a relative-position bias; without a GPU
 kernel for it, llama.cpp materialises that bias, which costs a 3.4 GB compute buffer at 32K and
@@ -599,7 +612,7 @@ bin/
   ps5-kernel                    kernel updates from ps5-linux-patches releases
 patches/
   01-vulkan-fa-dequant-kv-cap.patch         GGML_VK_FA_DEQUANT_KV_MAX_MB caps the FA K/V scratch
-  02-vulkan-prs.patch                       upstream Vulkan PRs not merged yet (Qwen4's MoE speed)
+  02-pr33488-vecq-trip-count.patch          upstream PR #33488, not merged yet (mat-vec loop count)
 system/                       Part 0: tuning for the console, and the llama-server unit
   sysctl.d/90-llm-memory.conf   vm.min_free_kbytes
   sysctl.d/91-llm-net.conf      BBR + fq, no slow start after idle
