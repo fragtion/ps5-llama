@@ -86,7 +86,7 @@ The long prompt got 4/4 on b13412, and the lowest free RAM was 252 MB. The 39K r
 answers on both builds. The first request after a start reads prompts more slowly while the GPU
 compiles its shaders.
 
-**Since 2026-12-22 the console runs b13590** (2026-12-21), which has most of patch 02 upstream. Same
+**b13590** (2026-12-21) has most of patch 02 upstream. Same
 flags, generation in tok/s over three runs each, with b13412 run again afterwards as a check:
 
 | | b13412 | b13590 | b13412 again |
@@ -98,6 +98,12 @@ flags, generation in tok/s over three runs each, with b13412 run again afterward
 Recall on b13590: 40K tokens read at 481 tok/s, 4/4; 242K tokens read at 402 tok/s, then 48.1 tok/s
 generation, 4/4, with at least 448 MB of RAM free throughout. That's a different prompt from the
 238K one above, so the two aren't directly comparable.
+
+**Since 2026-12-22 the console runs b13637** (2026-12-22). Its new Vulkan changes (a mat-mul path for
+very small K, a density gate for MUL_MAT_VEC_ID, faster short get_rows, FP8 K/V flash attention)
+made no measurable difference to Qwen4 here: code 68.5 / 71.9 / 72.1 tok/s against 68.7 / 72.0 and
+68.5 / 71.5 on b13590 before and after, prose 66.9-70.2 against 67.5-69.6, the 9.5K-token prompt
+537-542 tok/s against 538-544. backend-ops passed every case of the ops Qwen4 uses.
 
 In the 217K recall on 8387d233a, the fourth question asked which file came third in the prompt. Qwen4
 named the wrong one, then listed the first three files in the right order. Inkling scored 4/4 on
@@ -230,7 +236,7 @@ projector, at 262,144 tokens of q4_0 KV. Measured on the console, 2026-11-23:
   bug, and tool calls work. A harder coding task at `reasoning_effort: medium` spent its whole
   6,000-token budget thinking, so give hard tasks room.
 
-**llama.cpp, two patches** ([`patches/`](patches)), on release b13590 (2026-12-21); see
+**llama.cpp, two patches** ([`patches/`](patches)), on release b13637 (2026-12-22); see
 [`build-llama.sh`](bin/build-llama.sh):
 
 - **01, ours:** caps a flash-attention scratch buffer that otherwise grows with the context.
@@ -238,7 +244,7 @@ projector, at 262,144 tokens of q4_0 KV. Measured on the console, 2026-11-23:
   mat-vec shader the same loop count. The rest of the earlier patch is upstream now: the fused MoE
   expert kernels (#33745, merged 12-19), the topk_moe expert selection (#33170) and the fusion of
   Qwen4's sigmoid gate (#33710). #33287 and #33286 were closed in favour of upstream's Vulkan
-  codegen, which b13590 has.
+  codegen, which b13590 and later have.
 
 Inkling needs nothing extra any more. Its attention adds a relative-position bias; without a GPU
 kernel for it, llama.cpp materialises that bias, which costs a 3.4 GB compute buffer at 32K and
