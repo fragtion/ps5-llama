@@ -50,8 +50,8 @@ Pick one model; the console holds one at a time.
 | | Qwen4-35B-A3B (default) | Inkling-2-Mini |
 |---|---|---|
 | Quant, files | unsloth UD-IQ2_XXS, 23.4 GB | unsloth UD-IQ2_XXS, 8.5 GB + 0.6 GB vision |
-| Context | 262,144, text only | 262,144 with vision |
-| Generation, short prompt | ~64 tok/s | ~44 tok/s |
+| Context | 262,144, text only; or 196,608 with [MTP drafting](#two-setups-262k-or-196k-with-mtp-drafting) | 262,144 with vision |
+| Generation, short prompt | ~70 tok/s; code at 87-98 with drafting | ~44 tok/s |
 | Agentic coding (7 repo tasks with hidden tests, 3 runs) | **20/21**, 4.6 min a task (and 7/7 with the final flags) | 18/21, 10.5 min a task |
 | Run script | [`run-llama.sh`](bin/run-llama.sh) | [`run-llama-inkling.sh`](bin/run-llama-inkling.sh) |
 
@@ -130,36 +130,73 @@ then hidden tests check the result):
   - **`--ctx-checkpoints 1`:** the default number of recurrent-state checkpoints ran the console
     out of memory too.
 
-#### MTP drafting with Qwen's updated head (2026-12-11)
+#### Two setups: 262K, or 196K with MTP drafting
 
-On 12-07 Qwen updated Qwen4's MTP block (`blk.40`), and unsloth re-uploaded every first shard with
-it. The size is the same and only `blk.40`'s bytes differ, so the local shard 1 was patched in place:
-475 MiB fetched by HTTP range, sha256 now `a3279790…cc3b`, matching Hugging Face (was `514843cf…a295`).
-The old bytes are kept beside the model as `.graft-backup`. Shard 2 is unchanged. With MTP off it's
-the same model.
+Qwen4 has a multi-token-prediction (MTP) layer that can draft the next tokens for the main model to
+check. On the PS5 drafting doesn't fit beside 262K, so there are two setups. Both use the same model
+files and build; only the flags differ.
 
-The test used the production flags on llama.cpp 8387d233a, plus `--spec-type draft-mtp
---spec-draft-n-max N`. Two runs each of a ~600-token code answer, a ~450-token prose answer and a
-9.5K-token prompt, sampled at temperature 0.7. A small quality set passed in every arm.
+| | **262K, no drafting (default)** | **196K, MTP drafting** |
+|---|---|---|
+| Context | 262,144 tokens | 196,608 tokens |
+| Code | 68-72 tok/s | **87-98 tok/s** (about +30%) |
+| Prose | 67-70 tok/s | 68-72 tok/s |
+| 9.5K-token prompt | **535-583 tok/s** | 484-488 tok/s (about 12% slower) |
+| 96K-token prompt | **213 s** | 238 s |
+| 400-token reply at 96K deep | 7.2-7.3 s | **6.6 s** |
+| Deepest recall test | 242K tokens at 402 tok/s, 4/4 | 189K tokens at 365 tok/s, 4/4 |
+| Lowest available RAM | 725 MB | 628 MB |
+| Suits | long documents and repos, agents whose history grows past 196K | coding chats, and agents that stay under 196K |
 
-| Context, drafting | Code tok/s | Prose tok/s | 9.5K prompt | Accepted drafts (code / prose) | Free RAM, lowest |
-|---|---|---|---|---|---|
-| 128K, none | 64-67 | 63-65 | 471 tok/s | — | ~2.0 GB |
-| 128K, MTP 3 | 88-93 | 60-63 | 445 tok/s | 83-86% / 46-48% | ~0.9 GB |
-| 128K, MTP 2 | **89-91** | **68-71** | 444 tok/s | 87-91% / 57-64% | ~0.95 GB |
-| 196K, MTP 2 (draft K/V q4_0, draft ubatch 64) | 87-89 | 62-69 | 427 tok/s; 40K in 137 s | 83-93% / 50-58% | ~0.65 GB |
-| **262K, none (production)** | 64-67 | 63-65 | 472 tok/s; 40K in 124 s | — | ~0.95 GB |
-| 262K, MTP 2 or 3 | fails to start | | | | out of memory |
+Measured 2026-12-22 on b13590, one setting at a time with the default re-run in between, 2-3 runs
+each. A small quality set passed in every run, and the 4-fact recall found all four in both setups.
+The 189K drafting run answered at 23 tok/s, against 48 tok/s at 242K without drafting; that's one
+short answer, so treat it as a hint rather than a measurement.
 
-- **At 262K MTP doesn't fit.** The draft context needs the MTP layer's weights (~475 MB, which
-  production leaves unloaded) plus its own K/V and compute buffers. At 262K that allocation fails
-  even with q4_0 draft K/V and `--spec-draft-n-ubatch 64`, and the kernel's OOM killer ran during
-  the load.
-- **Where it fits, MTP 2 is the better setting:** about +38% on code and +5-10% on prose. Prompts
-  read ~6-10% slower, and it costs ~1.1 GB of RAM.
-- **Production stays at 262K without MTP.** A 196K or 128K context with `--spec-type draft-mtp
-  --spec-draft-n-max 2` is the trade: faster code, less context. The agentic run and very deep
-  prompts at 196K are still untested.
+**262K, no drafting** is [`run-llama.sh`](bin/run-llama.sh) as it ships:
+
+```
+llama-server -m /root/models/Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf --alias qwen4 \
+  -ngl 99 -fit off -lm mmap -lzm on \
+  -np 1 -fa on -c 262144 -ctk q4_0 -ctv q4_0 -ub 256 --cache-ram 0 --ctx-checkpoints 1 \
+  --jinja --host 0.0.0.0 --port 1234 \
+  --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0
+```
+
+**196K with drafting:** in `run-llama.sh`, change `-c 262144` to `-c 196608` and add the five
+drafting flags on the last line:
+
+```
+llama-server -m /root/models/Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf --alias qwen4 \
+  -ngl 99 -fit off -lm mmap -lzm on \
+  -np 1 -fa on -c 196608 -ctk q4_0 -ctv q4_0 -ub 256 --cache-ram 0 --ctx-checkpoints 1 \
+  --jinja --host 0.0.0.0 --port 1234 \
+  --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0 \
+  --spec-type draft-mtp --spec-draft-n-max 2 -ctkd q4_0 -ctvd q4_0 --spec-draft-n-ubatch 64
+```
+
+Both need the environment `run-llama.sh` sets (`GGML_VK_ALLOW_SYSMEM_FALLBACK=1`,
+`GGML_VK_FA_DEQUANT_KV_MAX_MB=128`, and `LD_LIBRARY_PATH` pointing at the build).
+
+- **Why drafting costs context:** the draft context loads the MTP layer's weights (~475 MB, which
+  the default leaves unloaded) plus its own K/V and compute buffers. At 262K that fails to start; at
+  224K it starts, but died about 2 minutes into a 215K-token prompt.
+- **Two drafts is the best setting.** What didn't help:
+  - 3 drafts: code 89-93, prose 64-67 tok/s.
+  - `--spec-draft-sampling probabilistic`: 89-92 / 70-75 tok/s, about the same as the default greedy
+    drafts.
+  - `--spec-draft-p-min 0.4`: 84-96 / 65-67 tok/s, no gain.
+  - `--spec-type ngram-map-k` (no MTP): code 50-65 tok/s, slower than no drafting.
+  - `-ub 128`: prompts at 387 tok/s, slower; it frees only ~60 MB more.
+- **Drafts are accepted** 83-93% of the time on code and 50-64% on prose, which is why code gains
+  much more.
+- **The model file must have Qwen's updated MTP layer.** On 2026-12-07 Qwen updated `blk.40`, and
+  unsloth re-uploaded every first shard with it (sha256 `a3279790…cc3b`, was `514843cf…a295`).
+  [`fetch-models.sh`](bin/fetch-models.sh) checks for the new one. If your shard 1 was downloaded
+  before then, delete it and run `fetch-models.sh` again. Shard 2 is unchanged, and without drafting
+  the two files behave the same.
+- **Earlier tests** (2026-12-11, llama.cpp 8387d233a): at 128K, 2 drafts gave code 89-91 and prose
+  68-71 tok/s against 64-67 and 63-65 without, and 3 drafts were no better.
 
 ### Inkling-2-Mini with vision
 
