@@ -1,9 +1,9 @@
 #!/bin/sh
 # Download a model into /root/models, checked against Hugging Face's SHA-256. MODEL picks which:
-#   qwen4 (default)   Qwen4-35B-A3B UD-IQ2_XXS (unsloth), text only, 23.4 GB in two files:
-#                       ...-00001-of-00002.gguf   11.9 GB  the layers
+#   qwen4 (default)   Qwen4-35B-A3B UD-IQ2_XXS (unsloth), text only, 23.9 GB in two files:
+#                       ...-00001-of-00002.gguf   12.4 GB  the layers
 #                       ...-00002-of-00002.gguf   11.5 GB  the per-layer embedding table, read from disk
-#                     On the 32 GB drive that leaves ~1.5 GB free: nothing else fits beside it.
+#                     On the 32 GB drive that leaves ~1 GB free: nothing else fits beside it.
 #   inkling           Inkling-2-Mini UD-IQ2_XXS (unsloth, 8.5 GB) + its F16 vision projector (0.6 GB)
 #   inkling-iq3s      Inkling-2-Mini GSQ-RCO IQ3_S (ISTA-DASLab, 11.4 GB), text only: the better Inkling
 #                     quant, 128K context without vision, 64K with it (add MODEL=inkling for the projector)
@@ -23,7 +23,7 @@ case $MODEL in
   qwen4)
     B=https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-IQ2_XXS
     get $B/Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf \
-      a3279790ac5ed52479275f9d7877f473f98261620541184d51a46d4414e2cc3b
+      ec9685f94d5e0340e5a13c1064d6aaaf0b595fc7720ac4c2bc808fc5a5d5fa80
     get $B/Qwen4-35B-A3B-UD-IQ2_XXS-00002-of-00002.gguf Qwen4-35B-A3B-UD-IQ2_XXS-00002-of-00002.gguf \
       419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4 ;;
   inkling)

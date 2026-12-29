@@ -49,7 +49,7 @@ Pick one model; the console holds one at a time.
 
 | | Qwen4-35B-A3B (default) | Inkling-2-Mini |
 |---|---|---|
-| Quant, files | unsloth UD-IQ2_XXS, 23.4 GB | unsloth UD-IQ2_XXS, 8.5 GB + 0.6 GB vision |
+| Quant, files | unsloth UD-IQ2_XXS (Dynamic 3.5), 23.9 GB | unsloth UD-IQ2_XXS, 8.5 GB + 0.6 GB vision |
 | Context | 262,144, text only; or 196,608 with [MTP drafting](#two-setups-262k-or-196k-with-mtp-drafting) | 262,144 with vision |
 | Generation, short prompt | ~70 tok/s; code at 87-98 with drafting | ~44 tok/s |
 | Agentic coding (7 repo tasks with hidden tests, 3 runs) | **20/21**, 4.6 min a task (and 7/7 with the final flags) | 18/21, 10.5 min a task |
@@ -136,6 +136,23 @@ then hidden tests check the result):
   - **`--ctx-checkpoints 1`:** the default number of recurrent-state checkpoints ran the console
     out of memory too.
 
+#### The model file: unsloth's Dynamic 3.5 build
+
+On 2026-12-28 unsloth replaced UD-IQ2_XXS under the same file name (first shard 12.4 GB, sha256
+`ec9685f9…fa80`; it was 11.9 GB). Compared on the console at the default 262K setup:
+
+| | Dynamic 3.5 | The file before |
+|---|---|---|
+| Code / prose | 70-72 / 66-70 tok/s | 68 / 66 tok/s |
+| 32 sums, thinking off | **30** | 16 |
+| 7 agent tasks, one round | 7 | 7 |
+| 218K-token recall | 404 tok/s, 3/3 | not run |
+
+If you downloaded shard 1 before then, delete it and run [`fetch-models.sh`](bin/fetch-models.sh)
+again. Shard 2 is unchanged. The other figures in this section were measured with the earlier file.
+**The 196K drafting setup below hasn't been run with the new file**, which needs about 0.5 GB more
+memory: drafting had 628 MB to spare before, so it may need a smaller context now.
+
 #### Two setups: 262K, or 196K with MTP drafting
 
 Qwen4 has a multi-token-prediction (MTP) layer that can draft the next tokens for the main model to
@@ -197,7 +214,8 @@ Both need the environment `run-llama.sh` sets (`GGML_VK_ALLOW_SYSMEM_FALLBACK=1`
 - **Drafts are accepted** 83-93% of the time on code and 50-64% on prose, which is why code gains
   much more.
 - **The model file must have Qwen's updated MTP layer.** On 2026-12-07 Qwen updated `blk.40`, and
-  unsloth re-uploaded every first shard with it (sha256 `a3279790…cc3b`, was `514843cf…a295`).
+  unsloth re-uploaded every first shard with it (sha256 `a3279790…cc3b`, was `514843cf…a295`). The
+  2026-12-28 file below has it too.
   [`fetch-models.sh`](bin/fetch-models.sh) checks for the new one. If your shard 1 was downloaded
   before then, delete it and run `fetch-models.sh` again. Shard 2 is unchanged, and without drafting
   the two files behave the same.
@@ -506,7 +524,7 @@ After Part 0, everything lives under `/root`.
 2. **Fetch a model** (checksummed). `MODEL` picks which; the run script must match it (step 3):
 
    ```bash
-   /root/bin/fetch-models.sh                        # Qwen4-35B-A3B, 23.4 GB
+   /root/bin/fetch-models.sh                        # Qwen4-35B-A3B, 23.9 GB
    MODEL=inkling /root/bin/fetch-models.sh          # Inkling-2-Mini + vision projector, 9.1 GB
    MODEL=inkling-iq3s /root/bin/fetch-models.sh     # Inkling-2-Mini GSQ-RCO IQ3_S, 11.4 GB
    ```
@@ -595,7 +613,7 @@ NetworkManager reports address conflicts. `92-llm-arp.conf` fixes it.
 
 #### Disk space
 A 32 GB drive fits the debloated Ubuntu, the build and one model:
-- **Qwen4** (23.4 GB) leaves ~1.5 GB free. Nothing else fits beside it, and the build needs about
+- **Qwen4** (23.9 GB) leaves ~1 GB free. Nothing else fits beside it, and the build needs about
   1 GB, so run `apt clean` and `journalctl --vacuum-size=100M` before rebuilding.
 - **Inkling** (9.1 GB, or 11.4 GB for IQ3_S) leaves room to spare. A second drive for
   `/root/models` (symlinked) works too; NTFS works (`ntfs3`, see [Setup](#setup), step 2).
