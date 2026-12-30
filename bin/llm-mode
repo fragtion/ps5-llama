@@ -1,8 +1,27 @@
 #!/bin/sh
-# Turn llama.cpp on or off on this PS5.
+# Turn llama.cpp on or off on this PS5, or pick what it runs: one mode per /root/bin/run-llama-<mode>.sh.
+#   llm-mode qwen4            Qwen4, 262K context (the default)
+#   llm-mode qwen4-drafting   Qwen4 with MTP drafting, 200K: faster code and agent work
+#   llm-mode inkling          Inkling-2-Mini with vision, 262K (inkling-iq3s: the better quant, 128K, text only)
+# The mode stays after a reboot. "on" starts the last one. Picking the mode that is already running does nothing.
+B=/root/bin
+running() { [ "$(systemctl is-active llama-server.service)" = active ] && cat /run/llm-mode 2>/dev/null; }
 case "$1" in
   on)           systemctl start llama-server.service ;;
-  off)           systemctl stop llama-server.service ;;
-  status|"")     printf '%-13s %s\n' llama-server "$(systemctl is-active llama-server.service)" ;;
-  *) echo "usage: llm-mode on|off|status"; exit 2 ;;
+  off)          systemctl stop llama-server.service ;;
+  status|"")    printf '%-13s %s %s\n' llama-server "$(systemctl is-active llama-server.service)" "$(running)" ;;
+  list)         for s in "$B"/run-llama-*.sh; do
+                  m=${s##*/run-llama-}; f=$(sed -n 's/^ *-m \([^ ]*\).*/\1/p' "$s" | head -1)
+                  case "$f" in /*) ;; *) continue ;; esac   # not a mode: no model path in it
+                  if [ -r "$f" ]; then echo "${m%.sh}"; else echo "${m%.sh} (model file missing)"; fi
+                done ;;
+  -*|*/*)       echo "llm-mode: bad mode $1"; exit 2 ;;
+  *)
+    s=$B/run-llama-$1.sh
+    [ -f "$s" ] || { echo "usage: llm-mode on|off|status|list|MODE; modes:"; "$0" list; exit 2; }
+    [ "$(running)" = "$1" ] && { echo "$1" > /root/llm/mode; echo "$1 is already running"; exit 0; }
+    f=$(sed -n 's/^ *-m \([^ ]*\).*/\1/p' "$s" | head -1)
+    [ -r "$f" ] || { echo "llm-mode: $f is missing: fetch or mount it first (nothing changed)"; exit 1; }
+    mkdir -p /root/llm && echo "$1" > /root/llm/mode
+    systemctl restart llama-server.service && echo "starting $1" ;;
 esac

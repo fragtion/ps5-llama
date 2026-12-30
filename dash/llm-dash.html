@@ -251,6 +251,8 @@ function renderNode(name) {
     <h3>llama.cpp</h3>
     <div class="row">${modeBtn("on", "On", null, mode !== "off") + modeBtn("off", "Off",
         "Stop llama.cpp on " + name + "? Requests to it will fail until you turn it on again.", mode === "off")}</div>
+    ${(i.llm_modes || []).length > 1 ? `<div class="row" style="margin-top:6px">${i.llm_modes.map(m => modeBtn(m.mode, esc(m.label),
+        "Switch " + name + " to " + m.label + "? Requests running now are cut off.", mode !== "off" && m.mode === i.llm_mode)).join("")}</div>` : ""}
     <div class="muted" style="margin-top:6px;font-size:13px">slots: ${slots}</div>
     <h3>Services</h3>
     <div class="row">${Object.entries(i.units).map(([u, s]) => unitPill(u, s)).join("")}</div>

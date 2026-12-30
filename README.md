@@ -50,10 +50,10 @@ Pick one model; the console holds one at a time.
 | | Qwen4-35B-A3B (default) | Inkling-2-Mini |
 |---|---|---|
 | Quant, files | unsloth UD-IQ2_XXS (Dynamic 3.5), 23.9 GB | unsloth UD-IQ2_XXS, 8.5 GB + 0.6 GB vision |
-| Context | 262,144, text only; or 163,840 with [MTP drafting](#mtp-drafting-is-optional) | 262,144 with vision |
+| Context | 262,144, text only; or 200,000 with [MTP drafting](#mtp-drafting-is-optional) | 262,144 with vision |
 | Generation, short prompt | ~72-77 tok/s; code at 84-92 with drafting | ~44 tok/s |
 | Agentic coding (7 repo tasks with hidden tests, 3 runs) | **20/21**, 4.6 min a task (and 7/7 with the current flags) | 18/21, 10.5 min a task |
-| Run script | [`run-llama.sh`](bin/run-llama.sh) | [`run-llama-inkling.sh`](bin/run-llama-inkling.sh) |
+| Run script | [`run-llama-qwen4.sh`](bin/run-llama-qwen4.sh), with drafting [`run-llama-qwen4-drafting.sh`](bin/run-llama-qwen4-drafting.sh) | [`run-llama-inkling.sh`](bin/run-llama-inkling.sh) |
 
 Qwen4 is the stronger and faster model, so it's the default. Take Inkling when you need images.
 Inkling also comes as ISTA-DASLab's GSQ-RCO IQ3_S, the better quant of it (19/21 on the same
@@ -172,7 +172,7 @@ batches. Measured 2026-12-30 on b13637 with the 2026-12-28 file, both columns wi
   (about 165 MB more).
 - **`-ub 1024` doesn't fit at 262K:** it read 11K tokens at 726-750 tok/s, but ran short of memory
   partway through the 238K prompt.
-- [`run-llama.sh`](bin/run-llama.sh) checks at every start that the memory really is free, and falls back to
+- [`run-llama-qwen4.sh`](bin/run-llama-qwen4.sh) checks at every start that the memory really is free, and falls back to
   `-ub 256` if it isn't.
 - **One soft reboot isn't enough the first time.** A kernel booted without `kho=off` hands its reserve
   to the next one. After adding the option, power-cycle or soft reboot twice. `grep nr_free_cma
@@ -199,8 +199,26 @@ context, because it loads about 475 MB of extra weights plus its own K/V. Measur
 | 7 agent tasks: generation | 70.1 tok/s | **82.6 tok/s** (79% of drafts accepted) |
 | 7 agent tasks: passed, one round | 7 | 6; the failed one then passed twice |
 
-The short-prompt drafting speeds were taken at 128K; writing was within 1-2% at 196K. To use drafting,
-change `-c 262144` to `-c 163840` in `run-llama.sh`, keep `kho=off`, and add:
+The table's drafting column is the faster-reading 160K setup (`-c 163840 -ub 512 -b 1024`); its short-prompt
+speeds were taken at 128K, and writing was within 1-2% at 196K.
+
+**`llm-mode qwen4-drafting` runs 200K.** It trades prompt speed for context: `-c 200000 -ub 256 -b 512`, plus a
+smaller kernel memory reserve and more use of zram, which
+[`run-llama-qwen4-drafting.sh`](bin/run-llama-qwen4-drafting.sh) sets when it starts and `run-llama.sh` undoes
+when you switch away (`llm-mode qwen4`). It needs `kho=off`; without it the script starts the default setup.
+Filled to 198K tokens (2026-12-30):
+
+| 2 drafts at 200K | |
+|---|---|
+| 180K-token prompt | 364 tok/s, 4/4 facts found |
+| Coding turns, 186-198K deep | 75-82 tok/s |
+| Code, short prompt (one run) | 80 tok/s |
+| Lowest available RAM | 223 MB, with 48 MB kept for the kernel instead of 128 |
+
+For faster prompts at 160K, change those three flags and delete the script's `sysctl` lines. The idea of 200K
+drafting comes from [wadsmi's fork](https://github.com/wadsmi/ps5-llama), which runs it with unsloth's earlier,
+496 MB smaller model file. That fits too, at `-ub 512` and with the normal reserve (lowest 222 MB), but the
+earlier file is less accurate ([comparison](#the-model-file-unsloths-dynamic-35-build)). The drafting flags:
 
 ```
 --spec-type draft-mtp --spec-draft-n-max 2 --spec-draft-sampling probabilistic -ctkd q4_0 -ctvd q4_0 --spec-draft-n-ubatch 64
@@ -211,10 +229,9 @@ change `-c 262144` to `-c 163840` in `run-llama.sh`, keep `kho=off`, and add:
   a plain token. Free memory makes no difference to speed: 128K and 262K wrote within 4% of each other.
 - **`--spec-draft-sampling probabilistic` matters at temperature 1.0.** The default greedy drafts wrote
   thinking at 69 tok/s instead of 75; everything else was within 4%.
-- **Larger contexts run short of memory** with the 2026-12-28 model file. At 196K both `-ub 256` and
-  `-ub 512` did, at or on the way to 172K tokens. 262K works only with a smaller kernel reserve
-  (`vm.min_free_kbytes=49152`, `vm.watermark_boost_factor=0`, `vm.swappiness=180`), `-ub 256 -b 512` and
-  `GGML_VK_FA_DEQUANT_KV_MAX_MB=32`. That leaves 36 MB and reads prompts at 420-430 tok/s, and without those
+- **Above 160K the smaller reserve is what makes it fit.** With the normal one, 196K ran short of memory at both
+  `-ub 256` and `-ub 512`, at or on the way to 172K tokens. 262K needs `GGML_VK_FA_DEQUANT_KV_MAX_MB=32` on
+  top of the 200K settings. That leaves 36 MB and reads prompts at 420-430 tok/s, and without those
   settings a 43K-token prompt hung the console for 28 minutes. Don't use it.
 - **What didn't help:**
   - 1 draft: code 84 and stories 66 tok/s on average, thinking the same. A milder version of the same trade.
@@ -367,7 +384,9 @@ apt-mark hold linux-ps5 linux-generic linux-image-generic linux-headers-generic 
 add-apt-repository ppa:kisak/kisak-mesa && apt update && apt -y upgrade
 
 # fan control and boost clocks (CPU 3.5 GHz, GPU 2.23 GHz): always run the fan with boost
-apt install -y zlib1g-dev git
+# plus what Setup needs to build llama.cpp: compiler, cmake, Vulkan headers and loader, the GLSL compiler, Vulkan driver
+apt install -y zlib1g-dev git build-essential cmake libvulkan-dev glslc spirv-headers \
+  mesa-vulkan-drivers vulkan-tools
 git clone https://github.com/ps5-linux/ps5-linux-tools /root/ps5-linux-tools
 cd /root/ps5-linux-tools && make && ./install.sh   # installs and enables ps5fan + ps5boost
 ```
@@ -399,6 +418,9 @@ apt purge -y plymouth gnome-calculator gnome-calendar gnome-characters gnome-clo
 apt purge -y power-profiles-daemon switcheroo-control rtkit
 apt purge -y fwupd fwupd-signed modemmanager restic aspell aspell-en cracklib-runtime
 
+# audio and printing (optional: frees disk space, nothing of it runs without a desktop)
+apt purge -y pipewire-audio wireplumber pulseaudio cups-daemon legacy-printer-app libpappl-retrofit1 libpappl1t64
+
 # everything the above left orphaned (several hundred packages)
 apt autoremove --purge -y
 
@@ -425,7 +447,6 @@ The files are in [`system/`](system). Copy them on the console:
 cp system/sysctl.d/*.conf /etc/sysctl.d/          # min_free_kbytes, BBR, ARP (see the comments)
 cp system/modules-load.d/bbr.conf /etc/modules-load.d/
 cp system/zram-generator.conf /etc/systemd/       # compressed swap, half of RAM, zstd
-cp system/udev/90-ps5-gpufreq.rules /etc/udev/rules.d/   # GPU at its top clock (kernel 7.3), see step 5
 mkdir -p /root/bin && cp bin/ps5-fan bin/ps5-kernel /root/bin/   # see Temperatures and step 4
 mkdir -p /etc/systemd/system/ps5-stage-firmware.service.d   # boot ordering fix, see below
 cp system/systemd/ps5-stage-firmware.service.d/ordering.conf /etc/systemd/system/ps5-stage-firmware.service.d/
@@ -433,7 +454,8 @@ mkdir -p /etc/systemd/system/ps5fan.service.d   # ps5_control --fan only on kern
 cp system/systemd/ps5fan.service.d/kernel-7.1-only.conf /etc/systemd/system/ps5fan.service.d/
 systemctl daemon-reload
 modprobe tcp_bbr && sysctl --system
-udevadm trigger -s devfreq -c add   # applies the GPU governor now; no-op on kernel 7.1
+cp system/systemd/ps5-fan-target.service /etc/systemd/system/   # quieter fan on kernel 7.3, optional: see Temperatures
+systemctl enable --now ps5-fan-target
 ```
 
 - **`90-llm-memory.conf`** keeps 128 MiB free for the kernel, networking and sshd when GPU
@@ -497,11 +519,13 @@ What 7.3.3 changed, tested on 2026-11-15 with an earlier Qwen3.8-27B setup:
   identical.
 - **Fan:** the kernel drives the fan itself, from a curve. `ps5-fan` and the dashboard handle
   both kernels (see [Temperatures](#temperatures)).
-- **GPU clock:** the `ps5-gpufreq` devfreq device (500-2230 MHz) defaults to `simple_ondemand`,
-  which samples load every 50 ms and reads a GPU that waits between short bursts as idle: in one
-  test decode spent ~60% of the time below 2230 MHz (40% at 500) and ran 9.5 t/s instead of 16.8. [`90-ps5-gpufreq.rules`](system/udev/90-ps5-gpufreq.rules)
-  sets the `performance` governor, which holds 2230 MHz, idle included (7.1 had a fixed 2000).
-  It still throttles from 85 °C on (`ps5_gpufreq.temp_limit`, 50-95), which the benchmarks didn't
+- **GPU clock:** leave the `ps5-gpufreq` devfreq device (500-2230 MHz) on its default governor,
+  `simple_ondemand`. With the whole model on the GPU it is as fast as `performance`: code 77.5 vs 78.1 tok/s,
+  with drafting 94-96 either way, prompts within 1%. Idle, with the model loaded, it drops to 500 MHz:
+  the chip went from 59 to 49 °C and the fan from 29% to 10%. `performance` only pays off when
+  the GPU waits between short bursts, as with a model split over two machines (9.5 vs 16.8 tok/s in one test).
+  If you installed our earlier `90-ps5-gpufreq.rules`, delete it from `/etc/udev/rules.d/` and reboot.
+  The GPU throttles from 85 °C on (`ps5_gpufreq.temp_limit`, 50-95), which the benchmarks didn't
   reach (about 72 °C). GPU load, temperature and clock also show up in the amdgpu hwmon.
 - **GPU memory:** VRAM is the same 8 GiB. GTT, the system RAM the GPU can map, is now capped
   at the console's RAM (6.7 GiB) instead of `ttm.pages_limit`'s 15.5 GiB, so Vulkan reports
@@ -542,17 +566,11 @@ After Part 0, everything lives under `/root`.
    Keep Qwen4 on the console's own drive: it reads from its second file while it generates.
    Inkling can live on a second drive: run `MODELS=/mnt/ssd/models /root/bin/fetch-models.sh`,
    then symlink the files into `/root/models`. An NTFS SSD mounts with the kernel's `ntfs3` driver:
-   `UUID=<uuid> /mnt/ssd ntfs3 noatime,uid=0,gid=0,nofail,x-systemd.device-timeout=10s 0 0`.
-   `ntfs3` refuses a drive Windows didn't shut down cleanly; with the models on it the server then
-   can't start, so run `chkdsk /f` on it from Windows if the mount fails.
-3. **Pick the run script, install the service and start it.** `/root/bin/run-llama.sh` is Qwen4.
-   For Inkling, copy its script over it first:
-
-   ```bash
-   cp /root/bin/run-llama-inkling.sh /root/bin/run-llama.sh        # or run-llama-inkling-iq3s.sh
-   ```
-
-   The service starts at boot from then on, and loading takes one to two minutes.
+   `UUID=<uuid> /mnt/ssd ntfs3 ro,noatime,uid=0,gid=0,nofail,x-systemd.device-timeout=10s 0 0`.
+   Read-only (`ro`) is deliberate: loading needs no more, and a power cut can't leave the drive in a
+   state `ntfs3` then refuses to mount. To add files, `mount -o remount,rw /mnt/ssd`, and `ro` again after.
+3. **Install the service and start it.** It runs Qwen4 until you pick another mode with `llm-mode`
+   (see [Day to day](#day-to-day)). It starts at boot from then on, and loading takes one to two minutes.
 
    ```bash
    cp system/systemd/llama-server.service /etc/systemd/system/
@@ -580,7 +598,10 @@ The run scripts hold the model flags, each explained there.
 ## Day to day
 
 ```bash
-llm-mode on|off|status                  # start / stop llama-server
+llm-mode on|off|status|list             # start / stop llama-server; list: the modes and which have their model
+llm-mode qwen4                          # Qwen4, 262K (the default)
+llm-mode qwen4-drafting                 # Qwen4 with MTP drafting, 200K: faster code and agent work
+llm-mode inkling                        # Inkling with vision, 262K (inkling-iq3s: the better quant, 128K, text only)
 tail -f /root/logs/llama-server.log     # every request's prompt and generation speed
 ps5-fan                                 # temperature and fan (see Temperatures)
 ```
@@ -591,12 +612,15 @@ ps5-fan                                 # temperature and fan (see Temperatures)
     other name makes the chat template fail with an HTTP 500.
   - **Inkling:** `none`, `minimal`, `low`, `medium`, `high` and `max`; without one the template
     thinks at `high`.
-- **Switching models:** fetch the other model ([Setup](#setup), step 2; delete the old files
-  first if the drive is 32 GB), copy its run script over `/root/bin/run-llama.sh`, then
-  `systemctl restart llama-server`. The service and the dashboard follow whatever that script runs.
-- **More headroom (Inkling):** change `-ub 512` to `-ub 256` in `/root/bin/run-llama.sh` for
+- **Switching models:** `llm-mode <mode>`, or the dashboard's buttons. The model reloads, which cuts off
+  requests that are running; the mode stays after a reboot. Each mode is a `run-llama-<mode>.sh` and
+  answers under its own model name (`qwen4`, `qwen4-drafting`, `inkling-2-mini`, `inkling-2-mini-iq3s`),
+  so a client can ask `/v1/models` what is running. A mode needs its model files
+  ([Setup](#setup), step 2). If they are gone at start (a drive that isn't plugged in), Qwen4 starts instead.
+  Qwen4 and Inkling together don't fit a 32 GB drive: put Inkling on a second one, or keep only one model.
+- **More headroom (Inkling):** change `-ub 512` to `-ub 256` in `/root/bin/run-llama-inkling.sh` for
   ~850 MB more free RAM. Prompts then read in somewhat slower. Then
-  `systemctl restart llama-server`. For Qwen4, change the `BATCH="-ub 512 -b 1024"` part instead.
+  `systemctl restart llama-server`. For Qwen4, change the `BATCH="-ub 512 -b 1024"` part of `run-llama-qwen4.sh` instead.
 - **Rebuilding** (new patches or a new llama.cpp commit): `llm-mode off`, `build-llama.sh`,
   `llm-mode on`. The build needs the memory the server holds.
 
@@ -647,7 +671,7 @@ and the dashboard's fan buttons call it:
 
 ```bash
 ps5-fan                 # chip temperature, target, mode, boost (on 7.3 also the duty and the curve)
-ps5-fan target 80       # spin up sooner and harder
+ps5-fan target 80       # spin up sooner and harder (90: later and quieter)
 ps5-fan max             # full speed
 ps5-fan auto            # back to automatic and the target the console booted with
 ps5-fan pwm 150         # 7.3 only: a fixed duty, 0-255
@@ -664,7 +688,11 @@ ps5-fan pwm 150         # 7.3 only: a fixed duty, 0-255
   `ps5fan.service.d` drop-in), since the controller's servo pattern would fight the kernel.
   With no 7.1 left, it can go: `systemctl disable ps5fan` and delete
   `/etc/systemd/system/ps5fan.service` and its drop-in. `ps5boost.service` stays.
-- **Nothing survives a reboot.**
+- **A quieter fan (kernel 7.3):** `ps5-fan-target.service` sets the target to 90 °C at every boot. Over a
+  180K-token prompt and three coding turns the fan averaged 46% instead of 50%, and the chip 71 °C instead of
+  69 (73 at most), well below the 85 °C where the GPU starts to throttle. In a hot room, or with
+  dust in the console, leave it at the kernel's 87: `systemctl disable --now ps5-fan-target && ps5-fan auto`.
+- **Nothing else survives a reboot.**
 
 ---
 
@@ -674,10 +702,12 @@ ps5-fan pwm 150         # 7.3 only: a fixed duty, 0-255
 bin/
   build-llama.sh                Vulkan build at a pinned commit, patches/ applied in order
   fetch-models.sh               a model from Hugging Face, checksummed (MODEL=qwen4|inkling|inkling-iq3s)
-  run-llama.sh                  the llama-server flags: Qwen4-35B-A3B, 262K, text only
+  run-llama.sh                  what the service runs: starts the mode picked with llm-mode
+  run-llama-qwen4.sh            the llama-server flags: Qwen4-35B-A3B, 262K, text only (the default)
+  run-llama-qwen4-drafting.sh   the same model with MTP drafting, 200K
   run-llama-inkling.sh          Inkling-2-Mini UD-IQ2_XXS, 262K with vision
   run-llama-inkling-iq3s.sh     Inkling-2-Mini GSQ-RCO IQ3_S, 128K text only (64K with vision)
-  llm-mode                      on / off / status
+  llm-mode                      on / off / status, or pick the mode
   wait-gpu                      runs before llama-server: waits until llama.cpp sees the GPU
   ps5-fan                       fan target / full speed / back to automatic (kernel 7.1 and 7.3)
   ps5-kernel                    kernel updates from ps5-linux-patches releases
@@ -689,11 +719,11 @@ system/                       Part 0: tuning for the console, and the llama-serv
   sysctl.d/91-llm-net.conf      BBR + fq, no slow start after idle
   sysctl.d/92-llm-arp.conf      ARP flux fix (ethernet + Wi-Fi in one subnet)
   modules-load.d/bbr.conf
-  udev/90-ps5-gpufreq.rules     GPU governor: performance (top clock)
   zram-generator.conf           compressed swap
   systemd/llama-server.service  the API on :1234
   systemd/oom.conf              drop-in for llama-server: systemd-oomd kills it first
   systemd/ps5-stage-firmware.service.d/ordering.conf   fixes a boot ordering cycle in the image
+  systemd/ps5-fan-target.service                       fan target 90 °C at boot (kernel 7.3, optional)
   systemd/ps5fan.service.d/kernel-7.1-only.conf        ps5_control --fan only on kernel 7.1
 dash/                         the web dashboard on :80 and :50080
 docs/screenshots/             the dashboard images in this README
@@ -715,10 +745,15 @@ docs/screenshots/             the dashboard images in this README
   **[unsloth](https://huggingface.co/unsloth/Inkling-2-Mini-GGUF)** for its GGUF quants, and
   **[ISTA-DASLab](https://huggingface.co/ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF)** for the GSQ-RCO
   IQ3_S.
+- **[wadsmi](https://github.com/wadsmi/ps5-llama)**, whose fork gave us the build-tool list, the audio and printing
+  purge, the on-demand GPU clock, the 90 °C fan target and the idea of drafting at 200K.
 
 ## Warranty
 
 None whatsoever. This was a hobby project for me that I decided to upload for whoever could benefit from it. You use it entirely at your own risk & discretion. Pull requests welcome :)
+
+Sony and PlayStation are trademarks of Sony Interactive Entertainment Inc. This is an independent hobby
+project, not affiliated with, endorsed by or sponsored by Sony.
 
 ## License
 

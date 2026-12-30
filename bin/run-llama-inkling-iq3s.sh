@@ -3,7 +3,7 @@
 # better Inkling quant: it passed every check of a small quality set that UD-IQ2_XXS fails (an ISO-duration
 # parser), at the same speed (42.5 vs 43.7 tok/s). With vision it fits at 65,536 only: add
 # --mmproj /root/models/Inkling-2-Mini-mmproj-F16.gguf and -c 65536 (96K ran the console out of memory).
-# Fetch it with MODEL=inkling-iq3s fetch-models.sh, copy this file over /root/bin/run-llama.sh, restart llama-server.
+# Fetch it with MODEL=inkling-iq3s fetch-models.sh, then run `llm-mode inkling-iq3s`.
 # llama-server is the API: OpenAI-compatible on :1234, with tool calls and its web UI.
 # The dashboard reads the flags below from this file, so keep the model paths literal. If the build or the
 # models live elsewhere (another drive), edit the paths here.
@@ -25,7 +25,7 @@ export LD_LIBRARY_PATH
 GGML_VK_FA_DEQUANT_KV_MAX_MB=128
 export GGML_VK_FA_DEQUANT_KV_MAX_MB
 exec ./build/bin/llama-server \
-  -m /root/models/Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf --alias inkling-2-mini \
+  -m /root/models/Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf --alias inkling-2-mini-iq3s \
   -ngl 99 \
   -np 1 -fa on -c 131072 -ctk q4_0 -ctv q4_0 -b 1024 -ub 512 --cache-ram 0 --ctx-checkpoints 1 \
   --jinja --spec-type ngram-mod \

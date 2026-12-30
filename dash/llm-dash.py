@@ -293,10 +293,35 @@ class LlamaLog:
             self.done.append(req)
 
 
-# the unit's log; the run script holds the model and its flags
 LOGS = {"llama-server": LlamaLog("/root/logs/llama-server.log", "llama-server")}
-SCRIPTS = {"llama-server": "/root/bin/run-llama.sh"}
+MODES = {"qwen4": "Qwen4 262K", "qwen4-drafting": "Qwen4 drafting", "inkling": "Inkling", "inkling-iq3s": "Inkling IQ3_S"}
 _live = {}  # slot id -> (monotonic time, tokens decoded, task, decode t/s since the read before)
+
+
+def llm_mode():
+    """The mode llama-server runs (run-llama.sh writes it), else the one llm-mode picked last."""
+    return read("/run/llm-mode") or read("/root/llm/mode") or "qwen4"
+
+
+def script(mode=None):
+    """The run script that holds a mode's model and flags; run-llama.sh itself on a setup without modes."""
+    path = f"/root/bin/run-llama-{mode or llm_mode()}.sh"
+    return path if os.path.exists(path) else "/root/bin/run-llama.sh"
+
+
+def flags(path=None):
+    """A run script without its comments, which mention flags too."""
+    return "\n".join(l for l in read(path or script()).splitlines() if not l.lstrip().startswith("#"))
+
+
+def modes():
+    """The modes whose run script and model file are here, for the buttons."""
+    out = []
+    for mode, label in MODES.items():
+        model = re.search(r"-m (\S+)", flags(f"/root/bin/run-llama-{mode}.sh"))
+        if model and os.path.exists(model[1]):
+            out.append({"mode": mode, "label": label})
+    return out
 
 
 def track(s):
@@ -369,7 +394,10 @@ def gguf_header(path):
 def gguf_layers(path):
     """Bytes per block, the input and output tensors and the MTP layer count, from a GGUF header. A split
     model (...-00001-of-0000N.gguf) is read across all its files."""
-    st = os.stat(path)
+    try:
+        st = os.stat(path)
+    except FileNotFoundError:  # loaded from a drive or share that is gone now: what was read then still holds
+        return next((v for (p, _), v in _gguf.items() if p == path), None)
     if (path, st.st_mtime) in _gguf:
         return _gguf[(path, st.st_mtime)]
     meta = gguf_header(path)[0]
@@ -400,12 +428,14 @@ def layout(service):
     """Which layers sit in GPU memory and which in RAM, worked out the way llama.cpp's loader does it
     (llama-model.cpp): -ngl takes the last n_layer + 1 layers (the +1 is the output layer); the input
     embedding always stays in host RAM."""
-    text = read(SCRIPTS[service])
+    text = flags()
     model = re.search(r"-m (\S+)", text)
     if not model:
         return None
     path = model[1]
     g = gguf_layers(path)
+    if not g:
+        return None
     n = len(g["blocks"])
     ngl = int(m[1]) if (m := re.search(r"-ngl (\d+)", text)) else 0
     gpu_start, gpu_layers = max(n + 1 - ngl, 0), min(ngl, n + 1)
@@ -545,7 +575,7 @@ def fan():
 def disks():
     """/ and the drive the run script loads its model from, if that is another one."""
     paths = ["/"]
-    if model := re.search(r"-m (\S+)", read(SCRIPTS["llama-server"])):
+    if model := re.search(r"-m (\S+)", flags()):
         mount = Path(model[1]).resolve().parent
         while not os.path.ismount(mount):
             mount = mount.parent
@@ -562,9 +592,8 @@ def disks():
 def models():
     """The GGUFs in /root/models and in the folders the run script loads its model and projector from."""
     dirs = {Path("/root/models")}
-    for script in SCRIPTS.values():
-        dirs |= {Path(m).parent for m in re.findall(r"(?:-m|--mmproj) (\S+\.gguf)", read(script))}
-    files = sorted({f.resolve() for d in dirs if d.is_dir() for f in d.glob("*.gguf")}, key=lambda f: f.name)
+    dirs |= {Path(m).parent for m in re.findall(r"(?:-m|--mmproj) (\S+\.gguf)", flags())}
+    files = sorted({f.resolve() for d in dirs if d.is_dir() for f in d.glob("*.gguf") if f.exists()}, key=lambda f: f.name)
     return [{"name": f.name, "size": f.stat().st_size} for f in files]
 
 
@@ -578,6 +607,7 @@ def info():
         "fan": fan(),
         "disks": disks(),
         "models": models(),
+        "llm_mode": llm_mode(), "llm_modes": modes(),
         "mem_total": m["MemTotal"], "swap_total": m["SwapTotal"],
         "vram_total": int(read(GPU / "mem_info_vram_total", "0")),
         "gtt_total": int(read(GPU / "mem_info_gtt_total", "0")),
@@ -606,8 +636,8 @@ def run_action(action, value):
             return 400, "fan: auto, max, or a target of 40-95 °C"
         _fan["at"] = 0.0
     elif action == "mode":
-        if value not in ("on", "off"):
-            return 400, "mode: on or off"
+        if value not in ("on", "off", *MODES):
+            return 400, "mode: on, off, " + ", ".join(MODES)
         cmd = ["/root/bin/llm-mode", value]
     else:
         return 400, f"unknown action {action!r}"

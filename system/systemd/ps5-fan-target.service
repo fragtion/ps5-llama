@@ -1,0 +1,11 @@
+[Unit]
+# kernel 7.3: move the fan curve so full speed comes at 90 °C instead of 87, for a quieter fan (README, Temperatures)
+Description=PS5 fan target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/root/bin/ps5-fan target 90
+
+[Install]
+WantedBy=multi-user.target

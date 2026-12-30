@@ -1,7 +1,9 @@
 [Unit]
-Description=llama-server (Qwen4-35B-A3B, 262K context)
+Description=llama-server (llm-mode picks the model)
 # models on another drive: name its mount point here instead
 RequiresMountsFor=/root/models
+# a second drive for models, if there is one: wait for it, but start without it (run-llama.sh falls back to qwen4)
+WantsMountsFor=/mnt/ssd
 
 [Service]
 # amdgpu may still be loading at boot; without a GPU llama.cpp would run on the CPU instead of failing

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Inkling-2-Mini (26B total, 3.4B active) with vision at the full 262,144-token context, on this PS5 alone:
-# the choice when you need images (Qwen4 in run-llama.sh is text only). Fetch it with MODEL=inkling
-# fetch-models.sh, copy this file over /root/bin/run-llama.sh and restart llama-server.
+# the choice when you need images (Qwen4 is text only). Fetch it with MODEL=inkling
+# fetch-models.sh, then run `llm-mode inkling`.
 # llama-server is the API: OpenAI-compatible on :1234, with images, tool calls and its web UI.
 # The dashboard reads the flags below from this file, so keep the model paths literal. If the build or the
 # models live elsewhere (another drive), edit the paths here.
