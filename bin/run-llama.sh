@@ -11,10 +11,10 @@
 #                             rows from disk as they're needed (the PS5's Vulkan device reports no mmap,
 #                             so llama.cpp's default turns this off)
 #  -c 262144 -ctk/-ctv q4_0   the whole context; q8_0 K/V runs out of memory at 256K
-#  -ub 256                    required for long prompts. Its smaller compute buffers leave ~300 MB more RAM.
-#                             With -ub 512 the console ran out of memory 45K-123K tokens into a 245K prompt:
-#                             VRAM fills as the context grows, the driver then moves buffers out to RAM, and
-#                             the kernel kills llama-server. At 256, VRAM still had ~45 MB to spare at 217K
+#  -ub 512 -b 1024            reads prompts about 28% faster than -ub 256 (11K tokens at 606-617 tok/s against 474-482).
+#                             It needs kho=off on the kernel's command line (/boot/efi/cmdline.txt): without it the kernel
+#                             keeps ~870 MB that the GPU can't use (Kexec HandOver), and long prompts run the
+#                             console out of memory. The check below falls back to -ub 256 if that memory isn't free
 #  --cache-ram 0              the prompt cache lives in host RAM, the scarce part
 #  --ctx-checkpoints 1        Qwen4 is partly recurrent and checkpoints its state in RAM; the default
 #                             count of checkpoints ran the console out of memory
@@ -29,10 +29,14 @@ GGML_VK_ALLOW_SYSMEM_FALLBACK=1
 # and never shrinks. Up to ~32K of context prompt reads keep the faster path.
 GGML_VK_FA_DEQUANT_KV_MAX_MB=128
 export GGML_VK_ALLOW_SYSMEM_FALLBACK GGML_VK_FA_DEQUANT_KV_MAX_MB
+# kho=off alone isn't enough after a soft reboot from a kernel without it: that kernel hands its reserve over as CMA pages
+BATCH="-ub 256"
+if grep -qw kho=off /proc/cmdline && [ "$(awk '$1=="nr_free_cma"{print $2}' /proc/vmstat)" = 0 ]; then BATCH="-ub 512 -b 1024"; fi
+echo "run-llama.sh: $BATCH"
 exec ./build/bin/llama-server \
   -m /root/models/Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf --alias qwen4 \
   -ngl 99 -fit off -lm mmap -lzm on \
-  -np 1 -fa on -c 262144 -ctk q4_0 -ctv q4_0 -ub 256 --cache-ram 0 --ctx-checkpoints 1 \
+  -np 1 -fa on -c 262144 -ctk q4_0 -ctv q4_0 $BATCH --cache-ram 0 --ctx-checkpoints 1 \
   --jinja \
   --host 0.0.0.0 --port 1234 \
   --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0

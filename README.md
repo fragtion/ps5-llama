@@ -50,9 +50,9 @@ Pick one model; the console holds one at a time.
 | | Qwen4-35B-A3B (default) | Inkling-2-Mini |
 |---|---|---|
 | Quant, files | unsloth UD-IQ2_XXS (Dynamic 3.5), 23.9 GB | unsloth UD-IQ2_XXS, 8.5 GB + 0.6 GB vision |
-| Context | 262,144, text only; or 196,608 with [MTP drafting](#two-setups-262k-or-196k-with-mtp-drafting) | 262,144 with vision |
-| Generation, short prompt | ~70 tok/s; code at 87-98 with drafting | ~44 tok/s |
-| Agentic coding (7 repo tasks with hidden tests, 3 runs) | **20/21**, 4.6 min a task (and 7/7 with the final flags) | 18/21, 10.5 min a task |
+| Context | 262,144, text only; or 163,840 with [MTP drafting](#mtp-drafting-is-optional) | 262,144 with vision |
+| Generation, short prompt | ~72-77 tok/s; code at 84-92 with drafting | ~44 tok/s |
+| Agentic coding (7 repo tasks with hidden tests, 3 runs) | **20/21**, 4.6 min a task (and 7/7 with the current flags) | 18/21, 10.5 min a task |
 | Run script | [`run-llama.sh`](bin/run-llama.sh) | [`run-llama-inkling.sh`](bin/run-llama-inkling.sh) |
 
 Qwen4 is the stronger and faster model, so it's the default. Take Inkling when you need images.
@@ -111,9 +111,11 @@ the same test, but at 21 tok/s.
 
 **Agentic coding** (7 small repo tasks: the model reads, edits and tests the code through tool calls,
 then hidden tests check the result):
-- **These exact flags:** 7/7 on 2026-12-07, with no memory trouble. 4.9 min and 14.4K generated
+- **The same flags at `-ub 256`:** 7/7 on 2026-12-07, with no memory trouble. 4.9 min and 14.4K generated
   tokens a task; the deepest context was 49K. One malformed tool call and one failed edit, both
   recovered.
+- **The current default** (`-ub 512`, `kho=off`, the 2026-12-28 model file): 7/7 on 2026-12-30, 2.1 min and
+  6.9K generated tokens a task, deepest context 31K, at least 155 MB of RAM available.
 - **Earlier runs:** at 128K and `-ub 512`, 20/21 over three runs. Inkling UD-IQ2_XXS scored 18/21
   at 10.5 min a task, and Inkling IQ3_S scored 19/21.
 
@@ -122,17 +124,16 @@ then hidden tests check the result):
   so it never has to fit in memory. The layers themselves don't fit the 8 GiB VRAM carve-out
   either: `GGML_VK_ALLOW_SYSMEM_FALLBACK=1` lets them spill into GTT, the system RAM the GPU maps,
   and the GPU still does all the math. Experts on the CPU instead run about 5x slower.
-- **Text only at 262K:** the vision projector doesn't fit beside 262K (about 0.5 GB short). With
-  ggml-org's Q8_0 projector and `-ub 128` it read pictures but ran out of memory at ~50K of
-  context. For images, use Inkling.
+- **Text only at 262K:** the vision projector doesn't fit beside 262K. At 128K it does: with a Q8_0
+  projector (611 MB), `-c 131072` and `-ub 512` it read every label and value of a generated bar chart
+  correctly, and filled its context to 128K with at least 127 MB of RAM available. The F16 projector
+  (899 MB) left only 77 MB before any long prompt. For images at 262K, use Inkling.
 - **Thinking** is on by default. Per request: `"chat_template_kwargs": {"reasoning_effort": "low"}`
   (`low`, `high` or `xhigh`), or `{"enable_thinking": false}` to turn it off. Other effort names
   are rejected with an HTTP 500 by the chat template.
 - **Memory is the tight spot.** Two flags are required:
-  - **`-ub 256`:** with `-ub 512` the console ran out of memory 45K to 123K tokens into a long
-    prompt. VRAM fills up as the context grows, the GPU driver then moves buffers out to system
-    RAM, and the kernel kills llama-server. At 256, ~45 MB of VRAM was still free at 217K. Short
-    prompts read ~10% slower (395 instead of 443 tok/s).
+  - **`-ub 512` only with `kho=off`:** without it the console ran out of memory 45K to 123K tokens into
+    a long prompt. The script falls back to `-ub 256` in that case ([why](#khooff-870-mb-more-memory)).
   - **`--ctx-checkpoints 1`:** the default number of recurrent-state checkpoints ran the console
     out of memory too.
 
@@ -150,77 +151,85 @@ On 2026-12-28 unsloth replaced UD-IQ2_XXS under the same file name (first shard 
 
 If you downloaded shard 1 before then, delete it and run [`fetch-models.sh`](bin/fetch-models.sh)
 again. Shard 2 is unchanged. The other figures in this section were measured with the earlier file.
-**The 196K drafting setup below hasn't been run with the new file**, which needs about 0.5 GB more
-memory: drafting had 628 MB to spare before, so it may need a smaller context now.
 
-#### Two setups: 262K, or 196K with MTP drafting
+#### `kho=off`: 870 MB more memory
+
+The 7.3 kernel sets aside about 870 MB at boot for Kexec HandOver. Those pages count as free, but the
+GPU can't use them, so long prompts ran out of memory with RAM apparently to spare. `kho=off` on the
+kernel's command line ([Setup](#setup), step 2) gives them back, and that pays for bigger prompt
+batches. Measured 2026-12-30 on b13637 with the 2026-12-28 file, both columns with `kho=off`:
+
+| 262K, no drafting | `-ub 256` | **`-ub 512 -b 1024` (default)** |
+|---|---|---|
+| Code | 76-77 tok/s | 73-77 tok/s |
+| Prose | 72-73 tok/s | 72-73 tok/s |
+| 11K-token prompt | 474-482 tok/s | **606-617 tok/s** |
+| 238K-token prompt: read / generation | not run | **477 / 58 tok/s**, 4/4 facts |
+| Three more turns, up to 256,935 tokens | not run | 56-59 tok/s |
+
+- **It's tight at the very end.** The lowest available RAM was 331 MB on short prompts and 77 MB with the
+  context 98% full, on top of the 128 MB the kernel keeps for itself. For more room, use `-ub 256`
+  (about 165 MB more).
+- **`-ub 1024` doesn't fit at 262K:** it read 11K tokens at 726-750 tok/s, but ran short of memory
+  partway through the 238K prompt.
+- [`run-llama.sh`](bin/run-llama.sh) checks at every start that the memory really is free, and falls back to
+  `-ub 256` if it isn't.
+- **One soft reboot isn't enough the first time.** A kernel booted without `kho=off` hands its reserve
+  to the next one. After adding the option, power-cycle or soft reboot twice. `grep nr_free_cma
+  /proc/vmstat` shows 0 when it worked.
+- **Tested over soft reboots only.** A cold start from the jailbreak loader with `kho=off` hasn't been
+  tried yet. If it doesn't boot, take the option off the line in `cmdline.txt` again.
+
+#### MTP drafting is optional
 
 Qwen4 has a multi-token-prediction (MTP) layer that can draft the next tokens for the main model to
-check. On the PS5 drafting doesn't fit beside 262K, so there are two setups. Both use the same model
-files and build; only the flags differ.
+check. It speeds up code and coding agents, and it slows down free-form writing. It needs a smaller
+context, because it loads about 475 MB of extra weights plus its own K/V. Measured 2026-12-30 at the default temperature 1.0:
 
-| | **262K, no drafting (default)** | **196K, MTP drafting** |
+| | **No drafting, 262K (default)** | 2 drafts, 160K |
 |---|---|---|
-| Context | 262,144 tokens | 196,608 tokens |
-| Code | 68-72 tok/s | **87-98 tok/s** (about +30%) |
-| Prose | 67-70 tok/s | 68-72 tok/s |
-| 9.5K-token prompt | **535-583 tok/s** | 484-488 tok/s (about 12% slower) |
-| 96K-token prompt | **213 s** | 238 s |
-| 400-token reply at 96K deep | 7.2-7.3 s | **6.6 s** |
-| Deepest recall test | 242K tokens at 402 tok/s, 4/4 | 189K tokens at 365 tok/s, 4/4 |
-| Lowest available RAM | 725 MB | 628 MB |
-| Suits | long documents and repos, agents whose history grows past 196K | coding chats, and agents that stay under 196K |
+| Code | 73-77 tok/s | **84-92 tok/s** |
+| Thinking | 72-74 tok/s | 67-84 tok/s, 75 on average |
+| Explanations | 73-74 tok/s | 69-74 tok/s |
+| Stories | **72-73 tok/s** | 57-62 tok/s |
+| 11K-token prompt | **606-617 tok/s** | 549-556 tok/s |
+| Coding turns, 45-58K deep | 69 tok/s | **85-92 tok/s** |
+| Coding turns near the end of the context | 56-59 tok/s (257K) | 68-82 tok/s (161K) |
+| Lowest available RAM | 77 MB (257K) | 119 MB (161K) |
+| 7 agent tasks: generation | 70.1 tok/s | **82.6 tok/s** (79% of drafts accepted) |
+| 7 agent tasks: passed, one round | 7 | 6; the failed one then passed twice |
 
-Measured 2026-12-22 on b13590, one setting at a time with the default re-run in between, 2-3 runs
-each. A small quality set passed in every run, and the 4-fact recall found all four in both setups.
-The 189K drafting run answered at 23 tok/s, against 48 tok/s at 242K without drafting; that's one
-short answer, so treat it as a hint rather than a measurement.
-
-**262K, no drafting** is [`run-llama.sh`](bin/run-llama.sh) as it ships:
+The short-prompt drafting speeds were taken at 128K; writing was within 1-2% at 196K. To use drafting,
+change `-c 262144` to `-c 163840` in `run-llama.sh`, keep `kho=off`, and add:
 
 ```
-llama-server -m /root/models/Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf --alias qwen4 \
-  -ngl 99 -fit off -lm mmap -lzm on \
-  -np 1 -fa on -c 262144 -ctk q4_0 -ctv q4_0 -ub 256 --cache-ram 0 --ctx-checkpoints 1 \
-  --jinja --host 0.0.0.0 --port 1234 \
-  --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0
+--spec-type draft-mtp --spec-draft-n-max 2 --spec-draft-sampling probabilistic -ctkd q4_0 -ctvd q4_0 --spec-draft-n-ubatch 64
 ```
 
-**196K with drafting:** in `run-llama.sh`, change `-c 262144` to `-c 196608` and add the five
-drafting flags on the last line:
-
-```
-llama-server -m /root/models/Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf --alias qwen4 \
-  -ngl 99 -fit off -lm mmap -lzm on \
-  -np 1 -fa on -c 196608 -ctk q4_0 -ctv q4_0 -ub 256 --cache-ram 0 --ctx-checkpoints 1 \
-  --jinja --host 0.0.0.0 --port 1234 \
-  --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0 \
-  --spec-type draft-mtp --spec-draft-n-max 2 -ctkd q4_0 -ctvd q4_0 --spec-draft-n-ubatch 64
-```
-
-Both need the environment `run-llama.sh` sets (`GGML_VK_ALLOW_SYSMEM_FALLBACK=1`,
-`GGML_VK_FA_DEQUANT_KV_MAX_MB=128`, and `LD_LIBRARY_PATH` pointing at the build).
-
-- **Why drafting costs context:** the draft context loads the MTP layer's weights (~475 MB, which
-  the default leaves unloaded) plus its own K/V and compute buffers. At 262K that fails to start; at
-  224K it starts, but died about 2 minutes into a 215K-token prompt.
-- **Two drafts is the best setting.** What didn't help:
-  - 3 drafts: code 89-93, prose 64-67 tok/s.
-  - `--spec-draft-sampling probabilistic`: 89-92 / 70-75 tok/s, about the same as the default greedy
-    drafts.
-  - `--spec-draft-p-min 0.4`: 84-96 / 65-67 tok/s, no gain.
-  - `--spec-type ngram-map-k` (no MTP): code 50-65 tok/s, slower than no drafting.
-  - `-ub 128`: prompts at 387 tok/s, slower; it frees only ~60 MB more.
-- **Drafts are accepted** 83-93% of the time on code and 50-64% on prose, which is why code gains
-  much more.
+- **Rejected drafts are what slow it down.** Drafts were accepted 82% of the time on code, 63% on
+  thinking, 59% on explanations and 39% on stories, and a step with 2 drafts takes about twice as long as
+  a plain token. Free memory makes no difference to speed: 128K and 262K wrote within 4% of each other.
+- **`--spec-draft-sampling probabilistic` matters at temperature 1.0.** The default greedy drafts wrote
+  thinking at 69 tok/s instead of 75; everything else was within 4%.
+- **Larger contexts run short of memory** with the 2026-12-28 model file. At 196K both `-ub 256` and
+  `-ub 512` did, at or on the way to 172K tokens. 262K works only with a smaller kernel reserve
+  (`vm.min_free_kbytes=49152`, `vm.watermark_boost_factor=0`, `vm.swappiness=180`), `-ub 256 -b 512` and
+  `GGML_VK_FA_DEQUANT_KV_MAX_MB=32`. That leaves 36 MB and reads prompts at 420-430 tok/s, and without those
+  settings a 43K-token prompt hung the console for 28 minutes. Don't use it.
+- **What didn't help:**
+  - 1 draft: code 84 and stories 66 tok/s on average, thinking the same. A milder version of the same trade.
+  - 3 drafts: code 92, thinking 69, stories 51 tok/s.
+  - `--spec-draft-p-min 0.4`: code 87, thinking 61, stories 49 tok/s.
+  - `--spec-type ngram-map-k` (no MTP, 2026-12-22): code 50-65 tok/s, slower than no drafting.
+- **It can't be switched per request:** this llama.cpp build ignores `speculative.n_max` in a request.
 - **The model file must have Qwen's updated MTP layer.** On 2026-12-07 Qwen updated `blk.40`, and
   unsloth re-uploaded every first shard with it (sha256 `a3279790…cc3b`, was `514843cf…a295`). The
-  2026-12-28 file below has it too.
+  2026-12-28 file has it too.
   [`fetch-models.sh`](bin/fetch-models.sh) checks for the new one. If your shard 1 was downloaded
   before then, delete it and run `fetch-models.sh` again. Shard 2 is unchanged, and without drafting
   the two files behave the same.
-- **Earlier tests** (2026-12-11, llama.cpp 8387d233a): at 128K, 2 drafts gave code 89-91 and prose
-  68-71 tok/s against 64-67 and 63-65 without, and 3 drafts were no better.
+- **Earlier tests** (2026-12-22, 196K, the earlier model file, temperature 0.7): 2 drafts gave code 87-98
+  and explanations 68-72 tok/s against 68-72 and 67-70 without.
 
 ### Inkling-2-Mini with vision
 
@@ -329,12 +338,13 @@ kernel 7.1.7). The loader payload came from the **soniciso1 fork**
 2. Before the first boot, edit two files on the image's FAT boot partition:
    - `vram.txt`: `0x200000000` (an 8 GiB VRAM carve-out). The valid sizes are 256 MB up to 12 GB.
    - `cmdline.txt`: append `ttm.pages_limit=4063232`. That is 15.5 GiB of GTT in 4 KiB pages; the
-     default cap is lower, and the GPU reads GTT as fast as the carve-out.
+     default cap is lower, and the GPU reads GTT as fast as the carve-out. Also append `kho=off`,
+     which frees [about 870 MB](#khooff-870-mb-more-memory).
 
    A complete line looks like this:
 
    ```
-   root=LABEL=ubuntu2604 rw rootwait console=ttyTitania0 console=tty0 video=DP-1:1920x1080@60 mitigations=off idle=halt preempt=full ttm.pages_limit=4063232
+   root=LABEL=ubuntu2604 rw rootwait console=ttyTitania0 console=tty0 video=DP-1:1920x1080@60 mitigations=off idle=halt preempt=full ttm.pages_limit=4063232 kho=off
    ```
 
 **Every boot:**
@@ -586,7 +596,7 @@ ps5-fan                                 # temperature and fan (see Temperatures)
   `systemctl restart llama-server`. The service and the dashboard follow whatever that script runs.
 - **More headroom (Inkling):** change `-ub 512` to `-ub 256` in `/root/bin/run-llama.sh` for
   ~850 MB more free RAM. Prompts then read in somewhat slower. Then
-  `systemctl restart llama-server`. Qwen4's script already uses `-ub 256`.
+  `systemctl restart llama-server`. For Qwen4, change the `BATCH="-ub 512 -b 1024"` part instead.
 - **Rebuilding** (new patches or a new llama.cpp commit): `llm-mode off`, `build-llama.sh`,
   `llm-mode on`. The build needs the memory the server holds.
 
@@ -622,8 +632,8 @@ A 32 GB drive fits the debloated Ubuntu, the build and one model:
 Pinned GPU memory can't be swapped. `oom.conf` has systemd-oomd kill llama-server first under
 sustained memory pressure, so SSH stays reachable. A sudden spike gets the kernel's own OOM
 killer instead, and systemd restarts the server. With Inkling at 262K, switch to `-ub 256` (see
-[Day to day](#day-to-day)). With Qwen4, keep `-ub 256` and `--ctx-checkpoints 1`, and don't add
-its vision projector at 262K.
+[Day to day](#day-to-day)). With Qwen4, keep `kho=off` and `--ctx-checkpoints 1`, and don't add
+its vision projector or MTP drafting at 262K. If it still runs short, use `-ub 256`.
 
 #### Temperatures
 `cat /sys/class/hwmon/hwmon*/temp1_input` gives the CPU temperature in millidegrees (`k10temp`).
