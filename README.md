@@ -261,24 +261,31 @@ earlier file is less accurate ([comparison](#the-model-file-unsloths-dynamic-35-
 [Strata](https://github.com/Niko1221/Strata) is another engine that runs Qwen4 from disk. **We're actively testing it on this
 console, and contributions are welcome:** patches, settings and results from your own PS5, as a pull request or an issue.
 
-For the first round we built 0.2.35 with
-[strata-ps5](https://github.com/muller-camille/strata-ps5)'s patch and ROCm, and ran it on 2027-01-01 from the
+So far we've built 0.2.35 with
+[strata-ps5](https://github.com/muller-camille/strata-ps5)'s patch and ROCm, and tested it on 2027-01-01 from the
 [M.2 SSD](#5-optional-linux-on-an-m2-ssd), on kernel 7.3.8 with a 262K context and 3 drafts:
 
-| | llama.cpp 262K (default) | llama.cpp drafting, 200K | Strata, UD-IQ2_XXS¹ | Strata, GSQ IQ3_XXS |
-|---|---|---|---|---|
-| Code | 77 tok/s | **94 tok/s** | 83 tok/s | 65 tok/s |
-| Prose | **77 tok/s** | 64 tok/s | 66 tok/s | 59 tok/s |
-| 238K-token prompt: read | 474-476 tok/s | – | **673 tok/s** | 669 tok/s |
-| Generation after it | **57-58 tok/s** | – | 28-45 tok/s | 18-32 tok/s |
-| 7 agent tasks, two rounds | 13/14 in 37 min | 14/14 in 31 min | **14/14 in 28 min** | 14/14 in 78 min |
+| | llama.cpp 262K (default) | llama.cpp drafting, 200K | Strata, UD-IQ2_XXS¹ | Strata, GSQ IQ3_XXS | Strata, GSQ Q3_K² |
+|---|---|---|---|---|---|
+| Code | 77 tok/s | **94 tok/s** | 83 tok/s | 65 tok/s | 48 tok/s |
+| Prose | **77 tok/s** | 64 tok/s | 66 tok/s | 59 tok/s | 48 tok/s |
+| 238K-token prompt: read | 474-476 tok/s | – | **673 tok/s** | 669 tok/s | 631 tok/s |
+| Generation after it | **57-58 tok/s** | – | 28-45 tok/s | 18-32 tok/s | 11-23 tok/s |
+| 7 agent tasks, two rounds | 13/14 in 37 min | 14/14 in 31 min | **14/14 in 28 min** | 14/14 in 78 min | 13/14 in 38 min |
+| 32 sums, no thinking³ | **31/32** | – | 16/32 | 27/32 | 30/32 |
 
-¹ The file from before 2026-12-28; the [Dynamic 3.5 build](#the-model-file-unsloths-dynamic-35-build) llama.cpp runs here doesn't load in Strata.
+¹ The file from before 2026-12-28; the [Dynamic 3.5 build](#the-model-file-unsloths-dynamic-35-build) llama.cpp runs here doesn't load in Strata.\
+² Needs `--prefill 2048` for long prompts: at 4,096 it ran out of graphics memory on the 238K one. The agent tasks and sums ran at 4,096.\
+³ Like "What is 23 x 31 + 245?", answered straight away. With thinking on, all four models we tried it on got 32/32.
 
-So far it reads long prompts about 40% faster, then writes more slowly after them, and it needs about 8.5 GB for ROCm on top of its own
+It reads long prompts 30-40% faster, then writes more slowly after them, and it needs about 8.5 GB for ROCm on top of its own
 copy of each model. The drive, at about 2 GB/s, looks like what holds it back; we haven't tried a faster one. It also crashed
-until we set `amdgpu.no_system_mem_limit=1`. With these models, llama.cpp stays the default here,
-and `llm-mode qwen4-drafting` is our pick for coding. Next up are larger Qwen4 quants, which llama.cpp can't hold on this console.
+until we set `amdgpu.no_system_mem_limit=1`.
+
+What it adds is room for larger quants, which llama.cpp can't hold on this console. Q3_K runs at the full 262K, and two
+4-bit builds (UD-IQ4_XS and GSQ Q4_K_S) ran at 28 tok/s for code and 37 for prose in a short check. In these small tests,
+though, Q3_K did no better than the default 2-bit build, so llama.cpp stays the default here, and `llm-mode qwen4-drafting` is our
+pick for coding. Harder tests that separate the quants would be a good contribution.
 
 ### Inkling-2-Mini with vision
 
