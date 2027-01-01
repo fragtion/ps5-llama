@@ -3,7 +3,7 @@
 #   qwen4 (default)   Qwen4-35B-A3B UD-IQ2_XXS (unsloth), text only, 23.9 GB in two files:
 #                       ...-00001-of-00002.gguf   12.4 GB  the layers
 #                       ...-00002-of-00002.gguf   11.5 GB  the per-layer embedding table, read from disk
-#                     On the 32 GB drive that leaves ~1 GB free: nothing else fits beside it.
+#                     On a 32 GB drive that leaves ~1 GB free: nothing else fits beside it.
 #   inkling           Inkling-2-Mini UD-IQ2_XXS (unsloth, 8.5 GB) + its F16 vision projector (0.6 GB)
 #   inkling-iq3s      Inkling-2-Mini GSQ-RCO IQ3_S (ISTA-DASLab, 11.4 GB), text only: the better Inkling
 #                     quant, 128K context without vision, 64K with it (add MODEL=inkling for the projector)

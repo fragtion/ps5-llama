@@ -86,8 +86,8 @@ def counters():
     disk = (0, 0)
     for line in read("/proc/diskstats").splitlines():
         f = line.split()
-        if f[2] == "sda":
-            disk = (int(f[5]) * 512, int(f[9]) * 512)
+        if re.fullmatch(r"sd[a-z]+|nvme\d+n\d+", f[2]):  # every drive, wherever / and the models are
+            disk = (disk[0] + int(f[5]) * 512, disk[1] + int(f[9]) * 512)
     net = {}
     for line in read("/proc/net/dev").splitlines()[2:]:
         name, rest = line.split(":", 1)

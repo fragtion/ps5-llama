@@ -8,10 +8,11 @@
 #   ps5-kernel try        soft reboot (kexec) into the kernel the next jailbreak boots. No jailbreak
 #                         needed.
 # The jailbreak boots /boot/efi/bzImage and initrd.img; the deb's postinst copies the new kernel there.
+# With an M.2 drive in the console, install first adds a step to the initrd that finds its partitions.
 set -e
 
-VER=7.3.3 TAG=kernel-7.3.3-768f934
-SHA=cafd1e4f375c2425b37dfea4c7e98debc50c2ec363dbc2d428f53bebdff944b6
+VER=7.3.8 TAG=kernel-7.3.8-4a985ce
+SHA=b3e7d0fd2f3d0daae540b3b012a56a3bb70f846191cb9e28315726f46615e853
 
 EFI=/boot/efi
 DEBS=/root/kernel-debs
@@ -33,6 +34,41 @@ fetch() {
     mv "$f.part" "$f"
   fi
   echo "$f"
+}
+
+has_nvme() { [ -e /sys/class/block/nvme0n1 ]; }
+
+# nvme_hook: the PS5 kernel looks for an M.2 drive's partition table where the PS5's own OS keeps it, so
+# it misses an ordinary GPT, and an initrd without this step never finds a root partition there.
+nvme_hook() {
+  d=/etc/initramfs-tools
+  mkdir -p $d/hooks $d/scripts/local-top
+  cat > $d/hooks/ps5-nvme <<'H'
+#!/bin/sh
+[ "$1" = prereqs ] && { echo; exit 0; }
+. /usr/share/initramfs-tools/hook-functions
+copy_exec /usr/bin/partx /usr/bin
+H
+  cat > $d/scripts/local-top/ps5-nvme <<'H'
+#!/bin/sh
+# Written by ps5-kernel. The PS5 kernel looks for an NVMe drive's partition table where the PS5's own OS
+# keeps it, so it misses an ordinary GPT. partx reads the table itself and adds the partitions.
+[ "$1" = prereqs ] && { echo; exit 0; }
+say() { echo "ps5-nvme: $*" > /dev/kmsg; }
+i=0
+while [ ! -b /dev/nvme0n1 ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done
+[ -b /dev/nvme0n1 ] || { say "no NVMe drive after 10 s"; exit 0; }
+i=0
+while [ ! -b /dev/nvme0n1p1 ] && [ $i -lt 20 ]; do
+  out=$(partx -a /dev/nvme0n1 2>&1); say "partx -a: exit $? $out"
+  udevadm settle --timeout=5
+  [ -b /dev/nvme0n1p1 ] || sleep 0.5
+  i=$((i+1))
+done
+say "$(ls /dev/nvme* | tr '\n' ' ')"
+exit 0
+H
+  chmod 755 $d/hooks/ps5-nvme $d/scripts/local-top/ps5-nvme
 }
 
 # install_deb DEB: what `dpkg -i` does, but the postinst takes the newest directory in /lib/modules
@@ -70,9 +106,15 @@ case "${1:-status}" in
     mountpoint -q $EFI || die "$EFI isn't mounted"
     [ "$(free_mb /)" -ge 600 ] || die "needs 600 MB free on /, has $(free_mb /)"
     [ "$(free_mb $EFI)" -ge 50 ] || die "needs 50 MB free on $EFI, has $(free_mb $EFI)"
-    install_deb "$(fetch)"
+    deb=$(fetch)
+    if has_nvme; then nvme_hook; fi
+    install_deb "$deb"
     cmp -s /boot/vmlinuz-$VER $EFI/bzImage && cmp -s /boot/initrd.img-$VER $EFI/initrd.img ||
       die "the postinst didn't set up $VER: check $EFI/bzImage and initrd.img before the next jailbreak!"
+    if has_nvme; then
+      lsinitramfs $EFI/initrd.img | grep -qx scripts/local-top/ps5-nvme ||
+        die "$EFI/initrd.img lacks the ps5-nvme step: Linux on an M.2 drive won't boot with it!"
+    fi
     echo
     echo "installed $VER ($TAG); the next jailbreak boots it. To switch now: ps5-kernel try" ;;
 

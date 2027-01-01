@@ -10,6 +10,12 @@ is doing, and everything else that would take memory from the model is gone.
 </p>
 <p align="center"><sub>The dashboard (<code>llm-dash</code>, port 80).</sub></p>
 
+> [!NOTE]
+> **This repo follows one person's PS5.** It documents what runs on that console, and changes when the
+> console does: models, defaults and steps can change without notice, and nothing here is guaranteed to
+> keep working. For a fixed point, use a tag: [`usb-32gb`](https://github.com/fragtion/ps5-llama/tree/usb-32gb)
+> is the last version from when the console ran from a 32 GB USB drive.
+
 > [!WARNING]
 > **You do all of this entirely at your own risk and liability.**
 >
@@ -154,7 +160,7 @@ again. Shard 2 is unchanged. The other figures in this section were measured wit
 
 #### `kho=off`: 870 MB more memory
 
-The 7.3 kernel sets aside about 870 MB at boot for Kexec HandOver. Those pages count as free, but the
+ps5-linux's 7.3.3 kernel sets aside about 870 MB at boot for Kexec HandOver. Those pages count as free, but the
 GPU can't use them, so long prompts ran out of memory with RAM apparently to spare. `kho=off` on the
 kernel's command line ([Setup](#setup), step 2) gives them back, and that pays for bigger prompt
 batches. Measured 2026-12-30 on b13637 with the 2026-12-28 file, both columns with `kho=off`:
@@ -174,11 +180,13 @@ batches. Measured 2026-12-30 on b13637 with the 2026-12-28 file, both columns wi
   partway through the 238K prompt.
 - [`run-llama-qwen4.sh`](bin/run-llama-qwen4.sh) checks at every start that the memory really is free, and falls back to
   `-ub 256` if it isn't.
-- **One soft reboot isn't enough the first time.** A kernel booted without `kho=off` hands its reserve
+- **From 7.3.8 on it's the default:** that kernel sets nothing aside unless you ask for it. The option does no
+  harm there, and [`ps5-kernel`](#4-kernel-updates-without-reflashing) installs 7.3.8.
+- **One soft reboot isn't enough the first time.** A 7.3.3 kernel booted without `kho=off` hands its reserve
   to the next one. After adding the option, power-cycle or soft reboot twice. `grep nr_free_cma
   /proc/vmstat` shows 0 when it worked.
-- **Tested over soft reboots only.** A cold start from the jailbreak loader with `kho=off` hasn't been
-  tried yet. If it doesn't boot, take the option off the line in `cmdline.txt` again.
+- **It works from the jailbreak loader too,** not only over soft reboots (2026-12-31). If yours doesn't
+  boot with it, take the option off the line in `cmdline.txt` again.
 
 #### MTP drafting is optional
 
@@ -248,6 +256,30 @@ earlier file is less accurate ([comparison](#the-model-file-unsloths-dynamic-35-
 - **Earlier tests** (2026-12-22, 196K, the earlier model file, temperature 0.7): 2 drafts gave code 87-98
   and explanations 68-72 tok/s against 68-72 and 67-70 without.
 
+#### Strata: being evaluated, help welcome
+
+[Strata](https://github.com/Niko1221/Strata) is another engine that runs Qwen4 from disk. **We're actively testing it on this
+console, and contributions are welcome:** patches, settings and results from your own PS5, as a pull request or an issue.
+
+For the first round we built 0.2.35 with
+[strata-ps5](https://github.com/muller-camille/strata-ps5)'s patch and ROCm, and ran it on 2027-01-01 from the
+[M.2 SSD](#5-optional-linux-on-an-m2-ssd), on kernel 7.3.8 with a 262K context and 3 drafts:
+
+| | llama.cpp 262K (default) | llama.cpp drafting, 200K | Strata, UD-IQ2_XXS¹ | Strata, GSQ IQ3_XXS |
+|---|---|---|---|---|
+| Code | 77 tok/s | **94 tok/s** | 83 tok/s | 65 tok/s |
+| Prose | **77 tok/s** | 64 tok/s | 66 tok/s | 59 tok/s |
+| 238K-token prompt: read | 474-476 tok/s | – | **673 tok/s** | 669 tok/s |
+| Generation after it | **57-58 tok/s** | – | 28-45 tok/s | 18-32 tok/s |
+| 7 agent tasks, two rounds | 13/14 in 37 min | 14/14 in 31 min | **14/14 in 28 min** | 14/14 in 78 min |
+
+¹ The file from before 2026-12-28; the [Dynamic 3.5 build](#the-model-file-unsloths-dynamic-35-build) llama.cpp runs here doesn't load in Strata.
+
+So far it reads long prompts about 40% faster, then writes more slowly after them, and it needs about 8.5 GB for ROCm on top of its own
+copy of each model. The drive, at about 2 GB/s, looks like what holds it back; we haven't tried a faster one. It also crashed
+until we set `amdgpu.no_system_mem_limit=1`. With these models, llama.cpp stays the default here,
+and `llm-mode qwen4-drafting` is our pick for coding. Next up are larger Qwen4 quants, which llama.cpp can't hold on this console.
+
 ### Inkling-2-Mini with vision
 
 [Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) (26.4B parameters, 3.4B
@@ -302,7 +334,9 @@ upstream now has all of it, Vulkan kernel and q4_0/q8_0 KV included (#32740, #33
   it uses is built for exactly that firmware ([Part 0](#0-boot-linux)). Don't update a console you
   want to use for this: newer firmware can close the exploit.
 - **A USB SSD or drive** for Ubuntu and the model: 32 GB at minimum. That holds Qwen4 with ~1.5 GB
-  to spare, or Inkling with room left over (see [disk space](#disk-space)).
+  to spare, or Inkling with room left over; 64 GB or more holds every model here (see [disk space](#disk-space)).
+- **Optional: an M.2 NVMe SSD** in the console's slot. Models load about twice as fast and Qwen4 writes
+  slightly faster, but nothing here needs one ([what it gains](#5-optional-linux-on-an-m2-ssd)).
 - **A PC on the same LAN** to host the jailbreak page, flash the drive and SSH in.
 - **Cooling.** Read the [warning](#ps5-llama) above.
 
@@ -356,7 +390,7 @@ kernel 7.1.7). The loader payload came from the **soniciso1 fork**
    - `vram.txt`: `0x200000000` (an 8 GiB VRAM carve-out). The valid sizes are 256 MB up to 12 GB.
    - `cmdline.txt`: append `ttm.pages_limit=4063232`. That is 15.5 GiB of GTT in 4 KiB pages; the
      default cap is lower, and the GPU reads GTT as fast as the carve-out. Also append `kho=off`,
-     which frees [about 870 MB](#khooff-870-mb-more-memory).
+     which frees [about 870 MB](#khooff-870-mb-more-memory) on kernel 7.3.3.
 
    A complete line looks like this:
 
@@ -396,7 +430,7 @@ Set up SSH (`apt install openssh-server`) and work from your PC from here on.
 ### 2. Debloat
 
 The image is a full Ubuntu desktop. On a console with ~7 GB of RAM, every MB the desktop holds
-is a MB the model doesn't get, and a 32 GB drive has no room to spare either. These are the exact
+is a MB the model doesn't get. On a 32 GB drive the disk space matters just as much. These are the exact
 commands we ran, in this order.
 
 ```bash
@@ -478,7 +512,7 @@ systemctl enable --now ps5-fan-target
   early-boot unit. Upstream fixed it on 2026-11-08
   ([ps5-linux-image#49](https://github.com/ps5-linux/ps5-linux-image/pull/49)). Images built
   before then, such as `linux-ps5` 7.1.7, still need the drop-in. On a fixed image, and with
-  the `linux-ps5` 7.3.3 package (step 5), which ships the fixed unit, it changes nothing. To check, `systemd-analyze verify multi-user.target` should print no
+  the `linux-ps5` 7.3.3 package or later (step 4), which ships the fixed unit, it changes nothing. To check, `systemd-analyze verify multi-user.target` should print no
   "ordering cycle" lines. After a reboot, `journalctl -b | grep "ordering cycle"` should be
   empty and `systemctl is-active systemd-sysctl apparmor` should print `active` twice.
   `systemd-modules-load` may then show `failed`. That's because cups-filters'
@@ -490,17 +524,20 @@ systemctl enable --now ps5-fan-target
 ps5-linux publishes each kernel as a `linux-ps5` deb on the
 [ps5-linux-patches releases](https://github.com/ps5-linux/ps5-linux-patches/releases), so a new
 kernel doesn't need a new image. [`ps5-kernel`](bin/ps5-kernel) installs one pinned
-release, currently **7.3.3** (`kernel-7.3.3-768f934`; the script checks the deb's SHA-256), in
+release, currently **7.3.8** (`kernel-7.3.8-4a985ce`; the script checks the deb's SHA-256), in
 place of the running one. ps5-linux also rebuilds a version with new patches; `ps5-kernel` records
 which build it installed, so a newer build of the running version installs in place:
 
 ```bash
-ps5-kernel install    # install 7.3.3; the next jailbreak boots it
+ps5-kernel install    # install 7.3.8; the next jailbreak boots it
 ps5-kernel try        # soft reboot (kexec) into it now: no jailbreak needed
 ps5-kernel            # running kernel, package, what the next jailbreak boots
 ```
 
-Needs 600 MB free on `/`. Kernels only move forward: never soft reboot into an older kernel. Its
+Needs 600 MB free on `/`. **If the console has an M.2 SSD, use `ps5-kernel` for every kernel update:** a plain
+package install builds an initrd that can't find Linux on a normally partitioned one ([why](#5-optional-linux-on-an-m2-ssd)).
+
+Kernels only move forward: never soft reboot into an older kernel. Its
 Wi-Fi driver may not take over the IW620 chip a newer kernel left running, and then
 `wpa_supplicant` hangs holding the kernel's network lock, with NetworkManager and every new SSH
 session stuck behind it until a power cycle.
@@ -511,6 +548,21 @@ Why not just `dpkg -i`:
   but dpkg deletes the old kernel's files after unpacking the new ones. `ps5-kernel` unpacks,
   marks the new directory, and only then configures.
 - The image holds `linux-ps5`. `ps5-kernel` installs anyway, then holds it again.
+- With an M.2 SSD in the console, `ps5-kernel` first adds the step that finds its partitions to
+  `/etc/initramfs-tools`, and checks afterwards that the new initrd has it.
+
+What 7.3.8 changed, tested on 2027-01-01 with llama.cpp b13637:
+
+- **Speed:** the same as 7.3.3. Qwen4 at 262K wrote 77 tok/s on all four kinds of text and read an 11K-token prompt at 613-622
+  tok/s; drafting at 200K wrote code / prose / explanations / reasoning at 94 / 64 / 78 / 80 tok/s.
+- **Long contexts still fit:** both setups found 4/4 facts with the context nearly full, with at least 109 MB (262K) and 295 MB
+  (drafting) of RAM available.
+- **Memory:** the Kexec HandOver reserve is [off by default](#khooff-870-mb-more-memory).
+- **Also new,** from the release's patches: the GPU can be reset after a hang, GPU clock gating and tickless idle save power, and
+  kexec was reworked. We've had no hang to test the reset on.
+- **Starting it:** it boots from the jailbreak loader, and a soft reboot from 7.3.3 into it took 34 s.
+- **How we installed it:** we copied the release's kernel and an initrd built with the same M.2 step to the boot drive by hand.
+  `ps5-kernel install` ran correctly in an isolated copy of the system, not yet on the console itself.
 
 What 7.3.3 changed, tested on 2026-11-15 with an earlier Qwen3.8-27B setup:
 
@@ -536,8 +588,38 @@ What 7.3.3 changed, tested on 2026-11-15 with an earlier Qwen3.8-27B setup:
   to have put Sony's value back. `ps5_rtc.write=0` in `/boot/efi/cmdline.txt` stops the writes.
   The clock is then wrong until NTP, as on 7.1.7. 7.1.7 ignores the option.
 - **Fixes:** GPU hangs, panics and power-off; per-queue GPU reset without falling back to a full
-  reset (which the PS5 can't do).
+  reset (which the PS5 can't do before 7.3.8).
 - **Boot ordering:** the package's `ps5-stage-firmware.service` has the fix from step 3.
+
+### 5. Optional: Linux on an M.2 SSD
+
+Our console has run from an M.2 SSD since 2026-12-31. **It isn't worth buying one for speed alone.**
+Measured on 2027-01-01 with llama.cpp b13637 and a PCIe 3.0 drive (Kingston A2000):
+
+| | USB SSD | M.2 NVMe |
+|---|---|---|
+| Loading Qwen4, 262K / drafting | 55-58 s / 60 s | **22 s / 27 s** |
+| Qwen4 262K: code / prose / explanations / reasoning | 75 / 73 / 74 / 73 tok/s | 74 / 77 / 77 / 77 tok/s |
+| Qwen4 drafting: code / prose / explanations / reasoning | 90 / 59 / 73 / 75 tok/s (196K) | 94 / 64 / 78 / 79 tok/s (200K) |
+| Qwen4 262K, 238-257K tokens in: read / generation | 477 / 56-59 tok/s | 476 / 59-60 tok/s |
+| Loading Inkling, UD-IQ2_XXS / IQ3_S | 46 s / 61 s (SATA SSD over USB) | 25-33 s / 26 s |
+| Inkling, generation | ~44 tok/s | ~45 tok/s |
+
+Both columns are on kernel 7.3.3; 7.3.8 is as fast. Reading a prompt is limited by the GPU, so the drive doesn't change it.
+
+- **To install,** follow "M.2 installation" in the
+  [ps5-linux-loader README](https://github.com/ps5-linux/ps5-linux-loader#readme). **It erases the M.2,**
+  which then can't hold PS5 games. Ours was set up differently, so we haven't tested those steps.
+- **The kernel misses an ordinary partition table on the M.2.** It looks where the PS5's own OS keeps
+  one. Ours has a normal GPT, so its initrd runs `partx -a /dev/nvme0n1` before it looks for the root partition; without that, the
+  same kernel never found it in a virtual machine. `ps5-kernel install` adds this step whenever it sees an M.2 SSD.
+- **The USB drive stays.** The console still boots from its FAT partition (`bzImage`, `initrd.img`,
+  `cmdline.txt`, `vram.txt`); only `root=` in `cmdline.txt` changes.
+- **Connect only one drive with a partition labelled `boot`.** `/boot/efi` mounts by that label, so with an old
+  USB drive still attached, a kernel update or a `cmdline.txt` edit can land on the wrong one. Check with
+  `findmnt /boot/efi` and `blkid -t LABEL=boot` before `ps5-kernel install`.
+- **Check the USB stick.** One of ours returned different data on every read without reporting an error.
+  Keep an image of a stick that boots.
 
 ---
 
@@ -563,14 +645,14 @@ After Part 0, everything lives under `/root`.
    MODEL=inkling-iq3s /root/bin/fetch-models.sh     # Inkling-2-Mini GSQ-RCO IQ3_S, 11.4 GB
    ```
 
-   Keep Qwen4 on the console's own drive: it reads from its second file while it generates.
+   Keep Qwen4 on the drive Linux runs from: it reads from its second file while it generates.
    Inkling can live on a second drive: run `MODELS=/mnt/ssd/models /root/bin/fetch-models.sh`,
    then symlink the files into `/root/models`. An NTFS SSD mounts with the kernel's `ntfs3` driver:
    `UUID=<uuid> /mnt/ssd ntfs3 ro,noatime,uid=0,gid=0,nofail,x-systemd.device-timeout=10s 0 0`.
    Read-only (`ro`) is deliberate: loading needs no more, and a power cut can't leave the drive in a
    state `ntfs3` then refuses to mount. To add files, `mount -o remount,rw /mnt/ssd`, and `ro` again after.
 3. **Install the service and start it.** It runs Qwen4 until you pick another mode with `llm-mode`
-   (see [Day to day](#day-to-day)). It starts at boot from then on, and loading takes one to two minutes.
+   (see [Day to day](#day-to-day)). It starts at boot from then on, and loading takes about a minute from USB.
 
    ```bash
    cp system/systemd/llama-server.service /etc/systemd/system/
@@ -617,7 +699,7 @@ ps5-fan                                 # temperature and fan (see Temperatures)
   answers under its own model name (`qwen4`, `qwen4-drafting`, `inkling-2-mini`, `inkling-2-mini-iq3s`),
   so a client can ask `/v1/models` what is running. A mode needs its model files
   ([Setup](#setup), step 2). If they are gone at start (a drive that isn't plugged in), Qwen4 starts instead.
-  Qwen4 and Inkling together don't fit a 32 GB drive: put Inkling on a second one, or keep only one model.
+  Qwen4 and Inkling together don't fit a 32 GB drive ([disk space](#disk-space)).
 - **More headroom (Inkling):** change `-ub 512` to `-ub 256` in `/root/bin/run-llama-inkling.sh` for
   ~850 MB more free RAM. Prompts then read in somewhat slower. Then
   `systemctl restart llama-server`. For Qwen4, change the `BATCH="-ub 512 -b 1024"` part of `run-llama-qwen4.sh` instead.
@@ -646,7 +728,8 @@ NetworkManager reports address conflicts. `92-llm-arp.conf` fixes it.
 
 
 #### Disk space
-A 32 GB drive fits the debloated Ubuntu, the build and one model:
+All the models here take 44.5 GB together (Qwen4 23.9, Inkling 9.1, Inkling IQ3_S 11.4), so a drive of
+64 GB or more holds them side by side. A 32 GB drive fits the debloated Ubuntu, the build and one model:
 - **Qwen4** (23.9 GB) leaves ~1 GB free. Nothing else fits beside it, and the build needs about
   1 GB, so run `apt clean` and `journalctl --vacuum-size=100M` before rebuilding.
 - **Inkling** (9.1 GB, or 11.4 GB for IQ3_S) leaves room to spare. A second drive for
@@ -710,7 +793,7 @@ bin/
   llm-mode                      on / off / status, or pick the mode
   wait-gpu                      runs before llama-server: waits until llama.cpp sees the GPU
   ps5-fan                       fan target / full speed / back to automatic (kernel 7.1 and 7.3)
-  ps5-kernel                    kernel updates from ps5-linux-patches releases
+  ps5-kernel                    kernel updates from ps5-linux-patches releases (M.2 SSD included)
 patches/
   01-vulkan-fa-dequant-kv-cap.patch         GGML_VK_FA_DEQUANT_KV_MAX_MB caps the FA K/V scratch
   02-pr33488-vecq-trip-count.patch          upstream PR #33488, not merged yet (mat-vec loop count)
