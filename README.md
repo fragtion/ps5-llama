@@ -562,7 +562,8 @@ What 7.3.8 changed, tested on 2027-01-01 with llama.cpp b13637:
   kexec was reworked. We've had no hang to test the reset on.
 - **Starting it:** it boots from the jailbreak loader, and a soft reboot from 7.3.3 into it took 34 s.
 - **How we installed it:** we copied the release's kernel and an initrd built with the same M.2 step to the boot drive by hand.
-  `ps5-kernel install` ran correctly in an isolated copy of the system, not yet on the console itself.
+  `ps5-kernel install` has since put the package on the console too, and built the same initrd, but we kept our
+  boot drive's files, so the console hasn't started from ones it wrote.
 
 What 7.3.3 changed, tested on 2026-11-15 with an earlier Qwen3.8-27B setup:
 
