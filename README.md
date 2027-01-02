@@ -287,6 +287,11 @@ What it adds is room for larger quants, which llama.cpp can't hold on this conso
 though, Q3_K did no better than the default 2-bit build, so llama.cpp stays the default here, and `llm-mode qwen4-drafting` is our
 pick for coding. Harder tests that separate the quants would be a good contribution.
 
+**Setting it up:** [StrataPool](https://github.com/fragtion/StrataPool), our Strata fork, now carries the PS5 patch on a newer engine.
+Its [PS5 guide](https://github.com/fragtion/StrataPool/blob/main/docs/PS5.md) has the build command and the settings. It also covers
+sharing a model too big for the console between a PS5 and a PC: Qwen3.8-Flash-Next Coder (IQ1_M, 262K context) wrote code at
+40-48 tok/s with a PC that has an RTX 3060. The table above is from the older 0.2.35 build.
+
 ### Inkling-2-Mini with vision
 
 [Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) (26.4B parameters, 3.4B
